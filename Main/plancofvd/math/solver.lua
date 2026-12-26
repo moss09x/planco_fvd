@@ -2,8 +2,8 @@ local global = _G
 local math = global.math
 local require = global.require
 
-local Vec3 = require("forceedit.math.vec3")
-local Easing = require("forceedit.math.easing")
+local Vec3 = require("plancofvd.math.vec3")
+local Easing = require("plancofvd.math.easing")
 
 local Solver = {}
 

@@ -1,4 +1,4 @@
-.ForceEditUI_root {
+.PlanCoFVDUI_root {
     position: absolute;
     top: 0;
     left: 0;
@@ -7,7 +7,7 @@
     pointer-events: none;
 }
 
-.ForceEditUI_panel {
+.PlanCoFVDUI_panel {
     position: absolute;
     top: 12vh;
     left: 5vw;
@@ -16,22 +16,22 @@
 }
 
 /* Note: Coherent Gameface does not support CSS `gap`; use explicit margins on rows/cards */
-.ForceEditUI_inner {
+.PlanCoFVDUI_inner {
     display: flex;
     flex-direction: column;
     padding: 0.4rem 0.25rem 0.25rem 0.25rem;
 }
 
-.ForceEditUI_row {
+.PlanCoFVDUI_row {
     margin-bottom: 0.55rem;
 }
 
-.ForceEditUI_rowLast {
+.PlanCoFVDUI_rowLast {
     margin-bottom: 0;
 }
 
 /* Native PC2-style light-blue-grey grouped section card */
-.ForceEditUI_card {
+.PlanCoFVDUI_card {
     display: flex;
     flex-direction: column;
     background-color: #e6eff6;
@@ -40,11 +40,11 @@
     margin-bottom: 0.6rem;
 }
 
-.ForceEditUI_cardLast {
+.PlanCoFVDUI_cardLast {
     margin-bottom: 0;
 }
 
-.ForceEditUI_cardTitle {
+.PlanCoFVDUI_cardTitle {
     font-size: 0.88rem;
     font-weight: 700;
     color: #007cc3;
@@ -52,21 +52,21 @@
     padding-left: 0.15rem;
 }
 
-.ForceEditUI_cardRow {
+.PlanCoFVDUI_cardRow {
     margin-bottom: 0.45rem;
 }
 
-.ForceEditUI_cardRowLast {
+.PlanCoFVDUI_cardRowLast {
     margin-bottom: 0;
 }
 
 /* Crisp white inner readout rows matching PC2's Settings rows */
-.ForceEditUI_metricList {
+.PlanCoFVDUI_metricList {
     display: flex;
     flex-direction: column;
 }
 
-.ForceEditUI_metricRow {
+.PlanCoFVDUI_metricRow {
     display: flex;
     flex-direction: row;
     justify-content: space-between;
@@ -78,22 +78,22 @@
     font-size: 0.86rem;
 }
 
-.ForceEditUI_metricRowLast {
+.PlanCoFVDUI_metricRowLast {
     margin-bottom: 0;
 }
 
-.ForceEditUI_metricLabel {
+.PlanCoFVDUI_metricLabel {
     color: #2c5b7d;
     font-weight: 600;
 }
 
-.ForceEditUI_metricValue {
+.PlanCoFVDUI_metricValue {
     color: #0f293d;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
 
-.ForceEditUI_notice {
+.PlanCoFVDUI_notice {
     font-size: 0.84rem;
     color: #2c5b7d;
     font-weight: 600;
@@ -103,7 +103,7 @@
     text-align: center;
 }
 
-.ForceEditUI_stallWarn {
+.PlanCoFVDUI_stallWarn {
     color: #d63a3a;
     font-weight: 700;
     font-size: 0.82rem;
@@ -111,7 +111,7 @@
     margin-top: 0.35rem;
 }
 
-.ForceEditUI_fullBtn {
+.PlanCoFVDUI_fullBtn {
     display: flex;
     flex-direction: column;
     width: 100%;

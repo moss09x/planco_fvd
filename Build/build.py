@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and optionally deploy Mod_ForceEdit for Planet Coaster 2."""
+"""Build and optionally deploy Mod_PlanCoFVD for Planet Coaster 2."""
 
 import argparse
 import os
@@ -119,7 +119,7 @@ def deploy(project_root: Path, built_ovls: list[Path], ovldata_dir: Path) -> Non
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build and deploy Mod_ForceEdit")
+    parser = argparse.ArgumentParser(description="Build and deploy Mod_PlanCoFVD")
     parser.add_argument(
         "--deploy",
         action="store_true",

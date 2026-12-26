@@ -19,90 +19,90 @@ local Quaternion = require("Quaternion")
 local HookManager = require("forgeutils.hookmanager")
 local UiHookManager = require("forgeutils.uihookmanager")
 
-local Vec3 = require("forceedit.math.vec3")
-local Solver = require("forceedit.math.solver")
-local Sampler = require("forceedit.math.sampler")
-local Heartlines = require("forceedit.heartlines")
-local Gizmos = require("forceedit.gizmos")
-local Friction = require("forceedit.friction")
-local SpeedSim = require("forceedit.speedsim")
-local Telemetry = require("forceedit.telemetry")
-local DisplayLine = require("forceedit.displayline")
-local ForceEditUI = require("forceedit.ui")
+local Vec3 = require("plancofvd.math.vec3")
+local Solver = require("plancofvd.math.solver")
+local Sampler = require("plancofvd.math.sampler")
+local Heartlines = require("plancofvd.heartlines")
+local Gizmos = require("plancofvd.gizmos")
+local Friction = require("plancofvd.friction")
+local SpeedSim = require("plancofvd.speedsim")
+local Telemetry = require("plancofvd.telemetry")
+local DisplayLine = require("plancofvd.displayline")
+local PlanCoFVDUI = require("plancofvd.ui")
 
-local logger = require("forgeutils.logger").Get("ForceEditManager", "INFO")
+local logger = require("forgeutils.logger").Get("PlanCoFVDManager", "INFO")
 
----@class ForceEditManager
-local ForceEditManager = module(..., Mutators.Manager())
+---@class PlanCoFVDManager
+local PlanCoFVDManager = module(..., Mutators.Manager())
 
-ForceEditManager.staticSelf = nil
-ForceEditManager.context = nil
-ForceEditManager.overlayUI = nil
-ForceEditManager.displayLine = nil
-ForceEditManager.trackEditMode = nil
-ForceEditManager.trackEntityTransform = nil
-ForceEditManager.editingTrackEnd = false
+PlanCoFVDManager.staticSelf = nil
+PlanCoFVDManager.context = nil
+PlanCoFVDManager.overlayUI = nil
+PlanCoFVDManager.displayLine = nil
+PlanCoFVDManager.trackEditMode = nil
+PlanCoFVDManager.trackEntityTransform = nil
+PlanCoFVDManager.editingTrackEnd = false
 
 -- User-controlled settings
-ForceEditManager.enabled = false
-ForceEditManager.rollMode = Solver.ROLL_QUARTIC_WORLD
-ForceEditManager.heartlineAuto = true
-ForceEditManager.defaultHeartline = Heartlines.DEFAULT
-ForceEditManager.heartline = Heartlines.DEFAULT
-ForceEditManager.autoSpeed = true
-ForceEditManager.entrySpeed = 20.0
-ForceEditManager.segmentLength = 4.0
+PlanCoFVDManager.enabled = false
+PlanCoFVDManager.rollMode = Solver.ROLL_QUARTIC_WORLD
+PlanCoFVDManager.heartlineAuto = true
+PlanCoFVDManager.defaultHeartline = Heartlines.DEFAULT
+PlanCoFVDManager.heartline = Heartlines.DEFAULT
+PlanCoFVDManager.autoSpeed = true
+PlanCoFVDManager.entrySpeed = 20.0
+PlanCoFVDManager.segmentLength = 4.0
 
 -- Build-head continuity state (no ripple-edit; carries forward section-by-section)
 -- Persisted per coaster entity ID across Track Editor exit/re-entry for the session.
-ForceEditManager.headState = {
+PlanCoFVDManager.headState = {
     gN = 1.0,
     gL = 0.0,
     rollRate = 0.0,
     speed = 20.0,
     lastEndPos = nil,
 }
-ForceEditManager.currentTrackKey = nil
-ForceEditManager.committedNodesByTrack = {}
-ForceEditManager.pieceGroupsByTrack = {}
-ForceEditManager.committedNodes = {}
--- Tracks baked multi-segment ForceEdit pieces so Delete removes all segments of a piece at once
-ForceEditManager.pieceGroups = {}
-ForceEditManager.lastSpeedCache = nil
-ForceEditManager.frictionValues = nil
-ForceEditManager.trainLength = 0.0
-ForceEditManager.currentTrackHolder = nil
-ForceEditManager.isWaterSlide = false
-ForceEditManager.elementSuspended = false
-ForceEditManager.telemetry = nil
-ForceEditManager.pendingResetPeaks = false
-ForceEditManager.inRideCam = false
-ForceEditManager.rideCamHelper = nil
-ForceEditManager.rideCamEntityID = nil
+PlanCoFVDManager.currentTrackKey = nil
+PlanCoFVDManager.committedNodesByTrack = {}
+PlanCoFVDManager.pieceGroupsByTrack = {}
+PlanCoFVDManager.committedNodes = {}
+-- Tracks baked multi-segment PlanCoFVD pieces so Delete removes all segments of a piece at once
+PlanCoFVDManager.pieceGroups = {}
+PlanCoFVDManager.lastSpeedCache = nil
+PlanCoFVDManager.frictionValues = nil
+PlanCoFVDManager.trainLength = 0.0
+PlanCoFVDManager.currentTrackHolder = nil
+PlanCoFVDManager.isWaterSlide = false
+PlanCoFVDManager.elementSuspended = false
+PlanCoFVDManager.telemetry = nil
+PlanCoFVDManager.pendingResetPeaks = false
+PlanCoFVDManager.inRideCam = false
+PlanCoFVDManager.rideCamHelper = nil
+PlanCoFVDManager.rideCamEntityID = nil
 -- Per-ride heartline telemetry injected into PC2's native Test Results menu (UpdateTestingStats)
-ForceEditManager.rideTelemetryByID = {}
-ForceEditManager.activeTestRideID = nil
-ForceEditManager.activeTestRideHeartline = nil
+PlanCoFVDManager.rideTelemetryByID = {}
+PlanCoFVDManager.activeTestRideID = nil
+PlanCoFVDManager.activeTestRideHeartline = nil
 -- Captures PC2's initial (nSlope, nCurve, nBank) when landing on a new build-head node
 -- so inherited curve/pitch from a banked turn never leaks into lateral/vertical G.
-ForceEditManager.nodeBaseline = nil
-ForceEditManager.lastLengthM = 10.0
-ForceEditManager.pendingRestoreLength = false
-ForceEditManager.pendingRefreshRanges = false
-ForceEditManager.pendingRestorePiece = nil
-ForceEditManager.pendingRecenterAxes = false
-ForceEditManager.restoredPiecePos = nil
-ForceEditManager.restorePieceData = nil
-ForceEditManager.restorePieceTimer = 0.0
+PlanCoFVDManager.nodeBaseline = nil
+PlanCoFVDManager.lastLengthM = 10.0
+PlanCoFVDManager.pendingRestoreLength = false
+PlanCoFVDManager.pendingRefreshRanges = false
+PlanCoFVDManager.pendingRestorePiece = nil
+PlanCoFVDManager.pendingRecenterAxes = false
+PlanCoFVDManager.restoredPiecePos = nil
+PlanCoFVDManager.restorePieceData = nil
+PlanCoFVDManager.restorePieceTimer = 0.0
 
 -- Cached FVD solution from the most recent StaticBuildEndPoint call
-ForceEditManager.cachedPlan = nil
-ForceEditManager.pendingDirty = false
-ForceEditManager.pendingResetHead = false
+PlanCoFVDManager.cachedPlan = nil
+PlanCoFVDManager.pendingDirty = false
+PlanCoFVDManager.pendingResetHead = false
 
 local function setDS(key, value)
-    if ForceEditManager.context ~= nil then
-        api.ui2.SetDataStoreElement(ForceEditManager.context, key, value)
+    if PlanCoFVDManager.context ~= nil then
+        api.ui2.SetDataStoreElement(PlanCoFVDManager.context, key, value)
     end
 end
 
@@ -161,7 +161,7 @@ local function patchWidgetItem(item, plan, rollMode, indexHint)
     local isLen = (icon == "widgetLength" or id == "length" or indexHint == 4)
 
     -- CoasterWidgets.js expects numeric `value`; unit="none" removes degrees/feet suffix.
-    -- Our JS hook (forceedit_widgethook.js) renders the exact "%.1f g" / "%.1f s" labels.
+    -- Our JS hook (plancofvd_widgethook.js) renders the exact "%.1f g" / "%.1f s" labels.
     if isVert then
         item.unit = "none"
         item.value = roundTo(m.endGn, 2)
@@ -214,7 +214,7 @@ local NON_STANDARD_ELEMENT_PATTERNS = {
     "splash",
 }
 
-local function isElementAllowedForForceEdit(mgr, elemNameOverride)
+local function isElementAllowedForPlanCoFVD(mgr, elemNameOverride)
     if mgr == nil or mgr.trackEditMode == nil then
         return false
     end
@@ -255,7 +255,7 @@ local function isActivelyAdding(mgr, elemNameOverride)
     if mgr == nil or not mgr.enabled then
         return false
     end
-    if not isElementAllowedForForceEdit(mgr, elemNameOverride) then
+    if not isElementAllowedForPlanCoFVD(mgr, elemNameOverride) then
         return false
     end
     if mgr.trackEditMode ~= nil and mgr.trackEditMode.tActiveData ~= nil then
@@ -331,20 +331,20 @@ local function applyWideClampRanges(trackEditMode)
     end)
 end
 
-function ForceEditManager.SetupHooks()
+function PlanCoFVDManager.SetupHooks()
     logger:Info("Registering ForgeUtils Track Editor hooks...")
 
     -- Inject JS formatter into CoasterWidgets so handles display "g" and "sec"
-    UiHookManager:AddImportHook("CoasterWidgets", "/js/forceedit_widgethook.js")
+    UiHookManager:AddImportHook("CoasterWidgets", "/js/plancofvd_widgethook.js")
 
-    -- Block tight SetClampRange calls on the 4 coaster gizmo EditableValues while ForceEdit Mode is active
+    -- Block tight SetClampRange calls on the 4 coaster gizmo EditableValues while PlanCoFVD Mode is active
     -- and currently on an allowed standard track element.
     HookManager:AddHook(
         "Helpers.EditableValue",
         "SetClampRange",
         function(originalMethod, slf, _nMin, _nMax)
-            local mgr = ForceEditManager.staticSelf
-            if mgr ~= nil and mgr.enabled and isElementAllowedForForceEdit(mgr)
+            local mgr = PlanCoFVDManager.staticSelf
+            if mgr ~= nil and mgr.enabled and isElementAllowedForPlanCoFVD(mgr)
                 and mgr.trackEditMode ~= nil and mgr.trackEditMode.tEditValues ~= nil
             then
                 local ev = mgr.trackEditMode.tEditValues
@@ -360,28 +360,28 @@ function ForceEditManager.SetupHooks()
     )
 
     -- Override TrackEditMode:SetTrackParamClampRanges (which clamps Slope/Bank/Curve to
-    -- nMaxSlopeDelta / nMaxBankDelta after Delete, Commit, and Selection) while ForceEdit is active!
+    -- nMaxSlopeDelta / nMaxBankDelta after Delete, Commit, and Selection) while PlanCoFVD is active!
     HookManager:AddHook(
         "Editors.Track.TrackEditMode",
         "SetTrackParamClampRanges",
         function(originalMethod, slf, ...)
             local ret = originalMethod(slf, ...)
-            local mgr = ForceEditManager.staticSelf
-            if mgr ~= nil and mgr.enabled and isElementAllowedForForceEdit(mgr) then
+            local mgr = PlanCoFVDManager.staticSelf
+            if mgr ~= nil and mgr.enabled and isElementAllowedForPlanCoFVD(mgr) then
                 applyWideClampRanges(slf)
             end
             return ret
         end
     )
 
-    -- Widen Pitch/Yaw/Roll/Length handle ranges while ForceEdit Mode is active on standard track
+    -- Widen Pitch/Yaw/Roll/Length handle ranges while PlanCoFVD Mode is active on standard track
     HookManager:AddHook(
         "Editors.Track.TrackEditValues",
         "LookupElementParamsInDatabase",
         function(originalMethod, slf, _sElementName, _sLooseRestrictionOption)
             local tParams = originalMethod(slf, _sElementName, _sLooseRestrictionOption)
-            local mgr = ForceEditManager.staticSelf
-            if mgr == nil or not mgr.enabled or not isElementAllowedForForceEdit(mgr, _sElementName) or type(tParams) ~= "table" then
+            local mgr = PlanCoFVDManager.staticSelf
+            if mgr == nil or not mgr.enabled or not isElementAllowedForPlanCoFVD(mgr, _sElementName) or type(tParams) ~= "table" then
                 return tParams
             end
 
@@ -409,12 +409,12 @@ function ForceEditManager.SetupHooks()
         end
     )
 
-    -- Override 3D handle readouts (G-force, seconds, roll mode units) while in ForceEdit Mode
+    -- Override 3D handle readouts (G-force, seconds, roll mode units) while in PlanCoFVD Mode
     HookManager:AddHook(
         "UI.CoasterWidgetsUI",
         "SetWidgets",
         function(originalMethod, slf, _tItems)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             if isActivelyAdding(mgr) and type(_tItems) == "table" then
                 local plan = mgr.cachedPlan or {
                     mapped = {
@@ -438,7 +438,7 @@ function ForceEditManager.SetupHooks()
         "UI.CoasterWidgetsUI",
         "UpdateWidget",
         function(originalMethod, slf, _tItem)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             if isActivelyAdding(mgr) and type(_tItem) == "table" then
                 local plan = mgr.cachedPlan or {
                     mapped = {
@@ -460,8 +460,8 @@ function ForceEditManager.SetupHooks()
         "TransitionIn",
         function(originalMethod, slf, _startTrack, _startSelection, _bDontRequestTrainRespawn)
             originalMethod(slf, _startTrack, _startSelection, _bDontRequestTrainRespawn)
-            if ForceEditManager.staticSelf then
-                ForceEditManager.staticSelf:OnEnterTrackEdit(slf)
+            if PlanCoFVDManager.staticSelf then
+                PlanCoFVDManager.staticSelf:OnEnterTrackEdit(slf)
             end
         end
     )
@@ -472,8 +472,8 @@ function ForceEditManager.SetupHooks()
         "Shutdown",
         function(originalMethod, slf)
             originalMethod(slf)
-            if ForceEditManager.staticSelf then
-                ForceEditManager.staticSelf:OnExitTrackEdit()
+            if PlanCoFVDManager.staticSelf then
+                PlanCoFVDManager.staticSelf:OnExitTrackEdit()
             end
         end
     )
@@ -484,7 +484,7 @@ function ForceEditManager.SetupHooks()
         "UpdateTestingStats",
         function(originalMethod, _nRideEntityID, _tRideData, _nStationEntityID, _bIsStation, _tStationStats, _bFullUpdate, _tWorldAPIs)
             local ret = originalMethod(_nRideEntityID, _tRideData, _nStationEntityID, _bIsStation, _tStationStats, _bFullUpdate, _tWorldAPIs)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             if mgr ~= nil and _nRideEntityID ~= nil and type(_tRideData) == "table" then
                 pcall(mgr.InjectHeartlineIntoNativeTestUI, mgr, _nRideEntityID, _tRideData, _nStationEntityID)
             end
@@ -554,14 +554,14 @@ local function applyRestoredPieceToEditValues(mgr, ev, piece)
 end
 
     -- Whenever PC2 copies parameters from the selected 4m segment (after Delete, Commit, or selection),
-    -- either restore the exact deleted ForceEdit piece's handles OR reset Length to 10.0m (1.0 sec)!
+    -- either restore the exact deleted PlanCoFVD piece's handles OR reset Length to 10.0m (1.0 sec)!
     HookManager:AddHook(
         "Editors.Track.TrackEditValues",
         "SetTrackParamsFromSection",
         function(originalMethod, slf, _section)
             local ret = originalMethod(slf, _section)
-            local mgr = ForceEditManager.staticSelf
-            if mgr ~= nil and mgr.enabled and isElementAllowedForForceEdit(mgr, slf.sElementName) then
+            local mgr = PlanCoFVDManager.staticSelf
+            if mgr ~= nil and mgr.enabled and isElementAllowedForPlanCoFVD(mgr, slf.sElementName) then
                 if mgr.pendingRestorePiece ~= nil then
                     local piece = mgr.pendingRestorePiece
                     mgr.pendingRestorePiece = nil
@@ -579,7 +579,7 @@ end
                             slf:SetTrackParamsRangesForElement(slf.sElementName)
                         end
                         applyWideClampRanges(mgr.trackEditMode)
-                        -- Re-center Slope & Curve at 0 so every new ForceEdit piece has full +/-9g range
+                        -- Re-center Slope & Curve at 0 so every new PlanCoFVD piece has full +/-9g range
                         -- even on steep climbs/drops where startSlope is near +/-90 deg!
                         slf:SetTrackParam(api.track.TrackParam_SlopeRange, 0.0)
                         slf:UpdateLiveTrackParam(api.track.TrackParam_SlopeRange, 0.0)
@@ -601,7 +601,7 @@ end
         "Editors.Track.TrackEditValues",
         "StaticBuildEndPoint",
         function(originalMethod, startT, tData)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             if not isActivelyAdding(mgr) then
                 return originalMethod(startT, tData)
             end
@@ -657,7 +657,7 @@ end
     end
 
     local function tryMultiSegmentHook(originalMethod, slf, startT, endT, elementName, _editValues, _bReversed)
-        local mgr = ForceEditManager.staticSelf
+        local mgr = PlanCoFVDManager.staticSelf
         if not isActivelyAdding(mgr, elementName) or _bReversed then
             return originalMethod(slf, startT, endT, elementName, _editValues, _bReversed)
         end
@@ -696,7 +696,7 @@ end
         "Editors.Track.TrackEditSelection",
         "BuildSectionModifyingLeadInPreview",
         function(originalMethod, slf, startT, splineStartT, endT, elementName, _editValues, _bReversed)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             if isActivelyAdding(mgr, elementName) and not _bReversed then
                 local plan = mgr.cachedPlan
                 if plan ~= nil and plan.joinPoints ~= nil and #plan.joinPoints >= 3 then
@@ -717,7 +717,7 @@ end
         "Editors.Track.TrackEditSelection",
         "CommitPreview",
         function(originalMethod, slf)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             local committedPlan = (mgr and mgr.enabled) and mgr.cachedPlan or nil
             if committedPlan ~= nil then
                 mgr:OnSectionCommitted(committedPlan)
@@ -726,17 +726,17 @@ end
         end
     )
 
-    -- Expand DeleteSelection to delete all segments belonging to the selected ForceEdit piece
-    -- and immediately trigger a fresh 1.0 sec ForceEdit preview rebuild.
+    -- Expand DeleteSelection to delete all segments belonging to the selected PlanCoFVD piece
+    -- and immediately trigger a fresh 1.0 sec PlanCoFVD preview rebuild.
     HookManager:AddHook(
         "Editors.Track.TrackEditSelection",
         "DeleteSelection",
         function(originalMethod, slf)
-            local mgr = ForceEditManager.staticSelf
+            local mgr = PlanCoFVDManager.staticSelf
             if mgr ~= nil then
-                local ok, err = pcall(mgr.ExpandSelectionToForceEditGroup, mgr, slf)
+                local ok, err = pcall(mgr.ExpandSelectionToPlanCoFVDGroup, mgr, slf)
                 if not ok then
-                    logger:Warn("ExpandSelectionToForceEditGroup error: " .. tostring(err))
+                    logger:Warn("ExpandSelectionToPlanCoFVDGroup error: " .. tostring(err))
                 end
                 mgr.lastSpeedCache = nil
                 mgr.nodeBaseline = nil
@@ -752,24 +752,24 @@ end
         end
     )
 
-    logger:Info("ForceEdit hooks registered.")
+    logger:Info("PlanCoFVD hooks registered.")
 end
 
-function ForceEditManager:Init(_tProperties, _tEnvironment)
-    logger:Info("ForceEditManager:Init()")
-    ForceEditManager.staticSelf = self
+function PlanCoFVDManager:Init(_tProperties, _tEnvironment)
+    logger:Info("PlanCoFVDManager:Init()")
+    PlanCoFVDManager.staticSelf = self
 end
 
-function ForceEditManager:Activate()
-    logger:Info("ForceEditManager:Activate()")
-    ForceEditManager.context = api.ui2.GetDataStoreContext("ForceEdit")
+function PlanCoFVDManager:Activate()
+    logger:Info("PlanCoFVDManager:Activate()")
+    PlanCoFVDManager.context = api.ui2.GetDataStoreContext("PlanCoFVD")
     self.displayLine = DisplayLine.new()
     self.telemetry = Telemetry.new()
 
     self:SyncSettingsToUI()
 
-    self.overlayUI = ForceEditUI:new(function()
-        logger:Info("ForceEditUI ready")
+    self.overlayUI = PlanCoFVDUI:new(function()
+        logger:Info("PlanCoFVDUI ready")
 
         self.overlayUI:AddListener_ToggleEnabled(function(val)
             self.enabled = (val == true or val == 1) and not self.isWaterSlide
@@ -865,7 +865,7 @@ function ForceEditManager:Activate()
     end)
 end
 
-function ForceEditManager:SyncSettingsToUI()
+function PlanCoFVDManager:SyncSettingsToUI()
     setDS("enabled", self.enabled)
     setDS("handlesActive", self.enabled and not self.elementSuspended and not self.isWaterSlide)
     setDS("elementSuspended", self.elementSuspended)
@@ -899,7 +899,7 @@ function ForceEditManager:SyncSettingsToUI()
     setDS("liveMaxSpeed", 0.0)
 end
 
-function ForceEditManager:FindCommittedNodeState(pos)
+function PlanCoFVDManager:FindCommittedNodeState(pos)
     local nodes = self.committedNodes
     for i = #nodes, 1, -1 do
         local entry = nodes[i]
@@ -910,7 +910,7 @@ function ForceEditManager:FindCommittedNodeState(pos)
     return nil
 end
 
-function ForceEditManager:ResetBuildHead()
+function PlanCoFVDManager:ResetBuildHead()
     self.headState = {
         gN = 1.0,
         gL = 0.0,
@@ -936,9 +936,9 @@ local function posDistSq(a, b)
     return dx * dx + dy * dy + dz * dz
 end
 
---- If the currently selected track piece belongs to a baked multi-segment ForceEdit piece,
+--- If the currently selected track piece belongs to a baked multi-segment PlanCoFVD piece,
 --- expands selectionObj.selection to include every segment of that piece before DeleteSelection runs.
-function ForceEditManager:ExpandSelectionToForceEditGroup(selectionObj)
+function PlanCoFVDManager:ExpandSelectionToPlanCoFVDGroup(selectionObj)
     if selectionObj == nil or selectionObj.selection == nil or selectionObj.track == nil then
         return
     end
@@ -989,13 +989,13 @@ function ForceEditManager:ExpandSelectionToForceEditGroup(selectionObj)
     local rec = self.pieceGroups[matchedGroupIdx]
     local grp = rec.segments or rec
 
-    -- Remember this deleted ForceEdit piece's exact parameters so the preview immediately
+    -- Remember this deleted PlanCoFVD piece's exact parameters so the preview immediately
     -- restores to match the piece that was just deleted!
     if rec.segments ~= nil then
         self.pendingRestorePiece = rec
     end
 
-    -- For single-segment ForceEdit pieces, nothing to expand; just remove record and restore preview
+    -- For single-segment PlanCoFVD pieces, nothing to expand; just remove record and restore preview
     if #grp <= 1 then
         global.table.remove(self.pieceGroups, matchedGroupIdx)
         return
@@ -1051,12 +1051,12 @@ function ForceEditManager:ExpandSelectionToForceEditGroup(selectionObj)
         if combined ~= nil then
             selectionObj.selection = combined
             global.table.remove(self.pieceGroups, matchedGroupIdx)
-            setDS("statusText", string.format("Deleted %d-seg ForceEdit piece", matchedCount))
+            setDS("statusText", string.format("Deleted %d-seg PlanCoFVD piece", matchedCount))
         end
     end
 end
 
-function ForceEditManager:OnEnterTrackEdit(trackEditMode)
+function PlanCoFVDManager:OnEnterTrackEdit(trackEditMode)
     logger:Info("Entering Track Edit Mode")
     self.trackEditMode = trackEditMode
     self.editingTrackEnd = false
@@ -1067,7 +1067,7 @@ function ForceEditManager:OnEnterTrackEdit(trackEditMode)
     self.isWaterSlide = false
     self.elementSuspended = false
 
-    -- Always start ForceEdit OFF when entering Track Edit Mode (e.g. creating a new coaster)
+    -- Always start PlanCoFVD OFF when entering Track Edit Mode (e.g. creating a new coaster)
     self.enabled = false
     if self.displayLine then
         self.displayLine:ClearPoints()
@@ -1131,7 +1131,7 @@ function ForceEditManager:OnEnterTrackEdit(trackEditMode)
     end
 end
 
-function ForceEditManager:OnExitTrackEdit()
+function PlanCoFVDManager:OnExitTrackEdit()
     logger:Info("Exiting Track Edit Mode")
     self.trackEditMode = nil
     self.trackEntityTransform = nil
@@ -1145,7 +1145,7 @@ function ForceEditManager:OnExitTrackEdit()
     end
 end
 
-function ForceEditManager:OnEnterRideCam(camHelper)
+function PlanCoFVDManager:OnEnterRideCam(camHelper)
     logger:Info("Entering Ride Camera (On-Ride POV)")
     self.inRideCam = true
     self.rideCamHelper = camHelper
@@ -1176,7 +1176,7 @@ function ForceEditManager:OnEnterRideCam(camHelper)
     end
 end
 
-function ForceEditManager:GetOrCreateRideTelemetry(rideEntityID)
+function PlanCoFVDManager:GetOrCreateRideTelemetry(rideEntityID)
     local key = tostring(rideEntityID)
     local entry = self.rideTelemetryByID[key]
     if entry == nil then
@@ -1196,7 +1196,7 @@ function ForceEditManager:GetOrCreateRideTelemetry(rideEntityID)
         }
         self.rideTelemetryByID[key] = entry
     end
-    -- If this is the coaster currently open in ForceEdit, honor the user's active Heartline slider / car mode
+    -- If this is the coaster currently open in PlanCoFVD, honor the user's active Heartline slider / car mode
     if self.currentTrackKey == key then
         entry.heartline = self.heartline
         if self.telemetry ~= nil then
@@ -1206,7 +1206,7 @@ function ForceEditManager:GetOrCreateRideTelemetry(rideEntityID)
     return entry
 end
 
-function ForceEditManager:InjectHeartlineIntoNativeTestUI(rideEntityID, tRideData, stationEntityID)
+function PlanCoFVDManager:InjectHeartlineIntoNativeTestUI(rideEntityID, tRideData, stationEntityID)
     -- Skip flat rides / non-tracked rides
     if tRideData.bIsFlatRide then
         return
@@ -1278,7 +1278,7 @@ function ForceEditManager:InjectHeartlineIntoNativeTestUI(rideEntityID, tRideDat
     end
 end
 
-function ForceEditManager:OnExitRideCam()
+function PlanCoFVDManager:OnExitRideCam()
     if not self.inRideCam then
         return
     end
@@ -1302,7 +1302,7 @@ function ForceEditManager:OnExitRideCam()
     end
 end
 
-function ForceEditManager:SetTrackBuilderDirty()
+function PlanCoFVDManager:SetTrackBuilderDirty()
     if self.trackEditMode ~= nil and self.trackEditMode.tActiveData ~= nil then
         self.trackEditMode.tActiveData.bEditValuesDirty = true
         if self.trackEditMode.trackHandles ~= nil then
@@ -1311,7 +1311,7 @@ function ForceEditManager:SetTrackBuilderDirty()
     end
 end
 
-function ForceEditManager:ComputeEndPoint(startT, tData)
+function PlanCoFVDManager:ComputeEndPoint(startT, tData)
     local startPos, startF, startR, startU = extractFrameFromJoinPoint(startT)
 
     -- Check if we are continuing from a previously committed FVD section
@@ -1408,7 +1408,7 @@ function ForceEditManager:ComputeEndPoint(startT, tData)
         speedSummary = "chain"
     end
 
-    -- When continuing from a remembered ForceEdit node, use its exact ending G-force & roll rate.
+    -- When continuing from a remembered PlanCoFVD node, use its exact ending G-force & roll rate.
     -- Otherwise use the cached geometric curvature G from the single SpeedSim pass (never rescanning during drag).
     local startGn
     if continuing then
@@ -1618,7 +1618,7 @@ function ForceEditManager:ComputeEndPoint(startT, tData)
     return joinPoints[#joinPoints]
 end
 
-function ForceEditManager:CreateMultiSegmentSelections(selectionObj, startT, elementName, editValues, plan)
+function PlanCoFVDManager:CreateMultiSegmentSelections(selectionObj, startT, elementName, editValues, plan)
     local trackHolder = selectionObj.track
     if trackHolder == nil then
         return nil
@@ -1652,7 +1652,7 @@ function ForceEditManager:CreateMultiSegmentSelections(selectionObj, startT, ele
     return tSelections
 end
 
-function ForceEditManager:OnSectionCommitted(plan)
+function PlanCoFVDManager:OnSectionCommitted(plan)
     local es = plan.endState
     local nodeEntry = {
         pos = es.spinePos,
@@ -1668,7 +1668,7 @@ function ForceEditManager:OnSectionCommitted(plan)
         global.table.remove(self.committedNodes, 1)
     end
 
-    -- Record segment endpoints + exact ForceEdit params so Delete removes all segments
+    -- Record segment endpoints + exact PlanCoFVD params so Delete removes all segments
     -- and restores the preview to match the exact piece that was deleted!
     if plan.segmentDescs ~= nil and #plan.segmentDescs >= 1 and plan.mapped ~= nil then
         self.pieceGroups[#self.pieceGroups + 1] = {
@@ -1714,7 +1714,7 @@ function ForceEditManager:OnSectionCommitted(plan)
     setDS("entrySpeed", es.speed)
 end
 
-function ForceEditManager:Advance(deltaTime)
+function PlanCoFVDManager:Advance(deltaTime)
     if self.pendingResetPeaks then
         self.pendingResetPeaks = false
         if self.telemetry then
@@ -1822,8 +1822,8 @@ function ForceEditManager:Advance(deltaTime)
         self:ResetBuildHead()
     end
 
-    -- Track whether the currently selected track element type suspends ForceEdit (e.g. Lift, Launch, Brake, Station)
-    local nowSuspended = not isElementAllowedForForceEdit(self)
+    -- Track whether the currently selected track element type suspends PlanCoFVD (e.g. Lift, Launch, Brake, Station)
+    local nowSuspended = not isElementAllowedForPlanCoFVD(self)
     if nowSuspended ~= self.elementSuspended then
         self.elementSuspended = nowSuspended
         setDS("elementSuspended", nowSuspended)
@@ -1970,4 +1970,4 @@ function ForceEditManager:Advance(deltaTime)
     end
 end
 
-Mutators.VerifyManagerModule(ForceEditManager)
+Mutators.VerifyManagerModule(PlanCoFVDManager)

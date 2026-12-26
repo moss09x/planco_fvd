@@ -2,8 +2,8 @@ local global = _G
 local math = global.math
 local require = global.require
 
-local Easing = require("forceedit.math.easing")
-local Solver = require("forceedit.math.solver")
+local Easing = require("plancofvd.math.easing")
+local Solver = require("plancofvd.math.solver")
 
 local Gizmos = {}
 
@@ -24,7 +24,7 @@ Gizmos.SEC_PER_METER = 0.1
 Gizmos.MIN_DURATION = 0.1
 Gizmos.MAX_DURATION = 6.0
 
---- Maps PC2's native TrackEditValues build data (tData) into ForceEdit solver targets.
+--- Maps PC2's native TrackEditValues build data (tData) into PlanCoFVD solver targets.
 --- Uses the captured per-node baseline (baseSlope, baseCurve, baseBank) so PC2's inherited
 --- curvature/pitch from a previously committed banked turn never leaks into lateral/vertical G.
 ---@param tData table { nSlope, nCurve, nBank, nLength }
@@ -74,7 +74,7 @@ function Gizmos.MapHandleData(tData, baseline, rollMode, startState)
 end
 
 --- Inverse of MapHandleData: computes PC2 handle values (nSlope, nCurve, nBank, nLength)
---- that reproduce the given ForceEdit parameters relative to baseline and startState.
+--- that reproduce the given PlanCoFVD parameters relative to baseline and startState.
 ---@param target table { endGn, endGl, rollValue, duration }
 ---@param baseline table { slope, curve, bank }
 ---@param rollMode string Solver.ROLL_*

@@ -1,9 +1,9 @@
 package.path = "Main/?.lua;" .. package.path
 
-local Vec3 = require("forceedit.math.vec3")
-local Easing = require("forceedit.math.easing")
-local Solver = require("forceedit.math.solver")
-local Sampler = require("forceedit.math.sampler")
+local Vec3 = require("plancofvd.math.vec3")
+local Easing = require("plancofvd.math.easing")
+local Solver = require("plancofvd.math.solver")
+local Sampler = require("plancofvd.math.sampler")
 
 local passed = 0
 local failed = 0
@@ -253,7 +253,7 @@ end
 
 -- 11. SpeedSim: Station -> Lift Hill -> Drop -> Launch -> Brake
 do
-    local SpeedSim = require("forceedit.speedsim")
+    local SpeedSim = require("plancofvd.speedsim")
     local v = 0.0
     v = SpeedSim.StepSegment(v, { kind = "station", length = 16, startY = 5, endY = 5, stationExitSpeed = 4.0 }, 1.0)
     assertNear(v, 4.0, 1e-6, "speedsim station exit")
@@ -331,7 +331,7 @@ end
 
 -- 14. Gizmos per-node baseline prevents inherited PC2 curve/pitch after banked turns from leaking into Lat G
 do
-    local Gizmos = require("forceedit.gizmos")
+    local Gizmos = require("plancofvd.gizmos")
     local baseline = { slope = math.rad(5.0), curve = math.rad(18.0), bank = math.rad(90.0) }
     local mapped = Gizmos.MapHandleData(
         { nSlope = math.rad(5.0), nCurve = math.rad(18.0), nBank = 0.0, nLength = 10.0 },
@@ -405,7 +405,7 @@ end
 
 -- 17. Gizmos.UnmapToHandleData round-trips cleanly back through MapHandleData for all 3 roll modes
 do
-    local Gizmos = require("forceedit.gizmos")
+    local Gizmos = require("plancofvd.gizmos")
     local baseline = { slope = math.rad(25.0), curve = math.rad(12.0), bank = math.rad(45.0) }
     local startState = { gN = 2.0, gL = 0.2, rollRate = math.rad(30.0) }
     local cases = {
@@ -426,7 +426,7 @@ end
 -- 18. Live Heartline Telemetry accurately measures 4.0 g at apex of tight 4.0 g vertical loop
 -- (even where PC2's spine bogie heatmap reads ~5.75 g!)
 do
-    local Telemetry = require("forceedit.telemetry")
+    local Telemetry = require("plancofvd.telemetry")
     local dt = 0.01
     local res = Solver.Integrate({
         startPos = Vec3.new(0, 10, 0),
@@ -487,7 +487,7 @@ do
     end
     assertTrue(apexSpeedTrain > apexSpeedPoint + 0.3, "12m train CoM carries higher speed over loop apex")
     -- Verify actual geometric heartline G at the CoM-adjusted loop apex is still ~4.0g!
-    local Telemetry = require("forceedit.telemetry")
+    local Telemetry = require("plancofvd.telemetry")
     local tel = Telemetry.new()
     local apexG = nil
     for i = 1, #rTrain.samples do
@@ -524,7 +524,7 @@ end
 -- Downward chain lift + flat turnaround with 12.2m train naturally accounts for rear cars still on lift
 -- (avoiding the point-mass speed overshoot), while LSM launches still hit target speed accurately.
 do
-    local SpeedSim = require("forceedit.speedsim")
+    local SpeedSim = require("plancofvd.speedsim")
     local fric = { dynamicFriction = 0.035, airResistance = 0.0004, frictionMultiplier = 1.0 }
     local buzzardSegs = {
         { kind = "lift",  length = 67.0, startY = 0.0,  endY = 43.0, liftSpeed = 2.22 },

@@ -33,7 +33,7 @@ Engine.initialiseSystems([
 Engine.whenReady.then(async () => {
     await loadCSS("project/Shared");
     loadCSS("project/components/UtilityToggleableSliderContainer");
-    preact.render(preact.h(ForceEditOverlay, null), document.body);
+    preact.render(preact.h(PlanCoFVDOverlay, null), document.body);
     Engine.sendEvent("OnReady");
 }).catch(Engine.defaultCatch);
 
@@ -48,9 +48,9 @@ function fmt(n, dp = 1) {
     return n.toFixed(dp);
 }
 
-class ForceEditOverlay extends preact.Component {
+class PlanCoFVDOverlay extends preact.Component {
     static defaultProps = {
-        moduleName: "ForceEditUI",
+        moduleName: "PlanCoFVDUI",
     };
 
     state = {
@@ -102,7 +102,7 @@ class ForceEditOverlay extends preact.Component {
         ];
 
         for (const k of keys) {
-            this._helper.addPropertyListener(["ForceEdit"], k, (value) => {
+            this._helper.addPropertyListener(["PlanCoFVD"], k, (value) => {
                 this.setState({ [k]: value });
             });
         }
@@ -130,44 +130,44 @@ class ForceEditOverlay extends preact.Component {
     onToggleEnabledButton = () => {
         const next = !this.state.enabled;
         this.setState({ enabled: next });
-        Engine.sendEvent("ForceEdit_ToggleEnabled", next);
+        Engine.sendEvent("PlanCoFVD_ToggleEnabled", next);
     };
 
     onRollModeIndexChanged = (idx) => {
         const mode = ROLL_MODES[idx] || "quartic_world";
         this.setState({ rollMode: mode });
-        Engine.sendEvent("ForceEdit_RollModeChanged", mode);
+        Engine.sendEvent("PlanCoFVD_RollModeChanged", mode);
     };
 
     onOverrideSpeedToggle = (overrideOn) => {
         const isAuto = !Boolean(overrideOn);
         this.setState({ autoSpeed: isAuto });
-        Engine.sendEvent("ForceEdit_AutoSpeedChanged", isAuto);
+        Engine.sendEvent("PlanCoFVD_AutoSpeedChanged", isAuto);
     };
 
     onEntrySpeedChanged = (val) => {
         this.setState({ entrySpeed: val, autoSpeed: false });
-        Engine.sendEvent("ForceEdit_EntrySpeedChanged", val);
+        Engine.sendEvent("PlanCoFVD_EntrySpeedChanged", val);
     };
 
     onOverrideHeartlineToggle = (overrideOn) => {
         const isAuto = !Boolean(overrideOn);
         this.setState({ heartlineAuto: isAuto });
-        Engine.sendEvent("ForceEdit_HeartlineAutoChanged", isAuto);
+        Engine.sendEvent("PlanCoFVD_HeartlineAutoChanged", isAuto);
     };
 
     onHeartlineChanged = (val) => {
         this.setState({ heartline: val, heartlineAuto: false });
-        Engine.sendEvent("ForceEdit_HeartlineChanged", val);
+        Engine.sendEvent("PlanCoFVD_HeartlineChanged", val);
     };
 
     onSegmentLengthChanged = (val) => {
         this.setState({ segmentLength: val });
-        Engine.sendEvent("ForceEdit_SegmentLengthChanged", val);
+        Engine.sendEvent("PlanCoFVD_SegmentLengthChanged", val);
     };
 
     onResetHead = () => {
-        Engine.sendEvent("ForceEdit_ResetHeadRequested");
+        Engine.sendEvent("PlanCoFVD_ResetHeadRequested");
     };
 
     formatSegment = (v) => Format.stringLiteral(`${fmt(v, 0)} m`);
@@ -179,7 +179,7 @@ class ForceEditOverlay extends preact.Component {
 
     render(props, state) {
         if (!state.visible) {
-            return preact.h("div", { className: "ForceEditUI_root" });
+            return preact.h("div", { className: "PlanCoFVDUI_root" });
         }
 
         const rollIdx = Math.max(0, ROLL_MODES.indexOf(state.rollMode));
@@ -194,10 +194,10 @@ class ForceEditOverlay extends preact.Component {
         const children = [
             preact.h(
                 "div",
-                { className: state.enabled ? "ForceEditUI_card" : "ForceEditUI_card ForceEditUI_cardLast" },
+                { className: state.enabled ? "PlanCoFVDUI_card" : "PlanCoFVDUI_card PlanCoFVDUI_cardLast" },
                 preact.h(
                     "div",
-                    { className: "ForceEditUI_fullBtn" },
+                    { className: "PlanCoFVDUI_fullBtn" },
                     preact.h(Button, {
                         label: Format.stringLiteral(state.enabled ? "Disable PlanCoFVD" : "Enable PlanCoFVD"),
                         selected: state.enabled,
@@ -212,7 +212,7 @@ class ForceEditOverlay extends preact.Component {
             children.push(
                 preact.h(
                     "div",
-                    { className: "ForceEditUI_notice" },
+                    { className: "PlanCoFVDUI_notice" },
                     "Paused on non-standard track"
                 )
             );
@@ -221,65 +221,65 @@ class ForceEditOverlay extends preact.Component {
                 // Card 1: Section Forces
                 preact.h(
                     "div",
-                    { className: "ForceEditUI_card" },
-                    preact.h("div", { className: "ForceEditUI_cardTitle" }, "Section Forces"),
+                    { className: "PlanCoFVDUI_card" },
+                    preact.h("div", { className: "PlanCoFVDUI_cardTitle" }, "Section Forces"),
                     preact.h(
                         "div",
-                        { className: "ForceEditUI_metricList" },
+                        { className: "PlanCoFVDUI_metricList" },
                         preact.h(
                             "div",
-                            { className: "ForceEditUI_metricRow" },
-                            preact.h("span", { className: "ForceEditUI_metricLabel" }, "Vertical G"),
+                            { className: "PlanCoFVDUI_metricRow" },
+                            preact.h("span", { className: "PlanCoFVDUI_metricLabel" }, "Vertical G"),
                             preact.h(
                                 "span",
-                                { className: "ForceEditUI_metricValue" },
+                                { className: "PlanCoFVDUI_metricValue" },
                                 `${fmt(state.startGn, 2)} → ${fmt(state.endGn, 2)} g`
                             )
                         ),
                         preact.h(
                             "div",
-                            { className: "ForceEditUI_metricRow" },
-                            preact.h("span", { className: "ForceEditUI_metricLabel" }, "Lateral G"),
+                            { className: "PlanCoFVDUI_metricRow" },
+                            preact.h("span", { className: "PlanCoFVDUI_metricLabel" }, "Lateral G"),
                             preact.h(
                                 "span",
-                                { className: "ForceEditUI_metricValue" },
+                                { className: "PlanCoFVDUI_metricValue" },
                                 `${fmt(state.startGl, 2)} → ${fmt(state.endGl, 2)} g`
                             )
                         ),
                         preact.h(
                             "div",
-                            { className: "ForceEditUI_metricRow" },
-                            preact.h("span", { className: "ForceEditUI_metricLabel" }, "Roll / Time"),
+                            { className: "PlanCoFVDUI_metricRow" },
+                            preact.h("span", { className: "PlanCoFVDUI_metricLabel" }, "Roll / Time"),
                             preact.h(
                                 "span",
-                                { className: "ForceEditUI_metricValue" },
+                                { className: "PlanCoFVDUI_metricValue" },
                                 `${rollText} · ${fmt(state.duration, 1)} s`
                             )
                         ),
                         preact.h(
                             "div",
-                            { className: "ForceEditUI_metricRow ForceEditUI_metricRowLast" },
-                            preact.h("span", { className: "ForceEditUI_metricLabel" }, "Speed"),
+                            { className: "PlanCoFVDUI_metricRow PlanCoFVDUI_metricRowLast" },
+                            preact.h("span", { className: "PlanCoFVDUI_metricLabel" }, "Speed"),
                             preact.h(
                                 "span",
-                                { className: "ForceEditUI_metricValue" },
+                                { className: "PlanCoFVDUI_metricValue" },
                                 `${fmt(state.entrySpeed, 1)} → ${fmt(state.exitSpeed, 1)} m/s`
                             )
                         )
                     ),
                     state.stalled
-                        ? preact.h("div", { className: "ForceEditUI_stallWarn" }, "Train speed stalled")
+                        ? preact.h("div", { className: "PlanCoFVDUI_stallWarn" }, "Train speed stalled")
                         : null
                 ),
 
                 // Card 2: Settings (matching PC2's native SliderRow + TickButton rows)
                 preact.h(
                     "div",
-                    { className: "ForceEditUI_card" },
-                    preact.h("div", { className: "ForceEditUI_cardTitle" }, "Settings"),
+                    { className: "PlanCoFVDUI_card" },
+                    preact.h("div", { className: "PlanCoFVDUI_cardTitle" }, "Settings"),
                     preact.h(
                         "div",
-                        { className: "ForceEditUI_cardRow" },
+                        { className: "PlanCoFVDUI_cardRow" },
                         preact.h(ListStepperRow, {
                             showInputIcon: true,
                             modal: true,
@@ -291,7 +291,7 @@ class ForceEditOverlay extends preact.Component {
                     ),
                     preact.h(
                         "div",
-                        { className: "ForceEditUI_cardRow" },
+                        { className: "PlanCoFVDUI_cardRow" },
                         preact.h(SliderRow, {
                             label: Format.stringLiteral("Segment"),
                             min: 2.0,
@@ -305,7 +305,7 @@ class ForceEditOverlay extends preact.Component {
                     ),
                     preact.h(
                         "div",
-                        { className: "ForceEditUI_cardRow" },
+                        { className: "PlanCoFVDUI_cardRow" },
                         preact.h(
                             SliderRow,
                             {
@@ -328,7 +328,7 @@ class ForceEditOverlay extends preact.Component {
                     ),
                     preact.h(
                         "div",
-                        { className: "ForceEditUI_cardRowLast" },
+                        { className: "PlanCoFVDUI_cardRowLast" },
                         preact.h(
                             SliderRow,
                             {
@@ -354,10 +354,10 @@ class ForceEditOverlay extends preact.Component {
                 // Footer action inside matching card
                 preact.h(
                     "div",
-                    { className: "ForceEditUI_card ForceEditUI_cardLast" },
+                    { className: "PlanCoFVDUI_card PlanCoFVDUI_cardLast" },
                     preact.h(
                         "div",
-                        { className: "ForceEditUI_fullBtn" },
+                        { className: "PlanCoFVDUI_fullBtn" },
                         preact.h(Button, {
                             label: Format.stringLiteral("Reset Continuity"),
                             modifiers: "stretch",
@@ -370,12 +370,12 @@ class ForceEditOverlay extends preact.Component {
 
         return preact.h(
             "div",
-            { className: "ForceEditUI_root" },
+            { className: "PlanCoFVDUI_root" },
             preact.h(Panel, {
-                rootClassName: "ForceEditUI_panel",
+                rootClassName: "PlanCoFVDUI_panel",
                 type: PanelType.default,
                 title: Format.stringLiteral("PlanCoFVD"),
-                children: preact.h("div", { className: "ForceEditUI_inner" }, children),
+                children: preact.h("div", { className: "PlanCoFVDUI_inner" }, children),
             })
         );
     }

@@ -5,7 +5,7 @@ local math = global.math
 local pcall = global.pcall
 local require = global.require
 
-local Vec3 = require("forceedit.math.vec3")
+local Vec3 = require("plancofvd.math.vec3")
 
 local Telemetry = {}
 Telemetry.__index = Telemetry

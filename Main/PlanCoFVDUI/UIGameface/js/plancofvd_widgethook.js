@@ -84,7 +84,7 @@ CoasterWidget.prototype.render = function (props, state) {
 
 const helper = new DataStoreHelper();
 for (const k of Object.keys(feState)) {
-    helper.addPropertyListener(["ForceEdit"], k, (val) => {
+    helper.addPropertyListener(["PlanCoFVD"], k, (val) => {
         feState[k] = val;
         for (const w of activeWidgets) {
             try {

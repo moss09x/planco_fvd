@@ -76,7 +76,7 @@ PlanCoFVD repurposes Planet Coaster 2's built-in 3D track handles into time-base
 
 ### Build & Deploy
 ```bash
-# Pack ForceEditUI.ppuipkg + Main.ovl
+# Pack PlanCoFVDUI.ppuipkg + Main.ovl
 python3 Build/build.py
 
 # Build and deploy directly to Planet Coaster 2/Win64/ovldata/Mod_PlanCoFVD

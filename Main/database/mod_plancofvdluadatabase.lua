@@ -21,18 +21,18 @@ end
 function LuaDB.Init()
     require("forgeutils.moddb").RegisterMod("Mod_PlanCoFVD", 1.0)
     logger:Info("Mod_PlanCoFVD Init()")
-    api.ui2.MapResources("ForceEditUI")
-    require("managers.mod_forceedit").SetupHooks()
+    api.ui2.MapResources("PlanCoFVDUI")
+    require("managers.mod_plancofvd").SetupHooks()
 end
 
 function LuaDB.Shutdown()
     logger:Info("Mod_PlanCoFVD Shutdown()")
-    api.ui2.UnmapResources("ForceEditUI")
+    api.ui2.UnmapResources("PlanCoFVDUI")
 end
 
 LuaDB.tManagers = {
     ["Environments.CPTEnvironment"] = {
-        ["managers.mod_forceedit"] = {},
+        ["managers.mod_plancofvd"] = {},
     },
 }
 
