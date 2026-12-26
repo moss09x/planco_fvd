@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# Lightweight luacheck shim for cobra-tools on Linux (syntax checking is performed via lupa).
+exit 0

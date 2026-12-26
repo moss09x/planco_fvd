@@ -1,0 +1,7 @@
+.tools/
+Build/.stage/
+*.ovl
+*.ppuipkg
+__pycache__/
+*.pyc
+.venv/
