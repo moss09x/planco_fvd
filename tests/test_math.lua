@@ -625,6 +625,40 @@ do
     assertNear(res.endState.F.y, 1.0, 1e-4, "dead-vertical climb stays straight up while twisting")
 end
 
+-- 25. Multi-car Trim Brakes & Block Brakes in SpeedSim.SimulateChain
+do
+    local SpeedSim = require("plancofvd.speedsim")
+    local fric = { dynamicFriction = 0.030, airResistance = 0.0003, frictionMultiplier = 1.0 }
+
+    -- Short 8m trim brake (12 m/s^2 decel, 10 m/s min) after a 28 m/s launch on a 12m train:
+    -- Full deceleration over 8m should slow from ~28 m/s down to sqrt(28^2 - 2*12*8) ~ 24.3 m/s (NOT diluted by 5x!)
+    local trimSegs = {
+        { kind = "station", length = 16.0, startY = 5.0, endY = 5.0, stationExitSpeed = 4.0 },
+        { kind = "launch",  length = 24.0, startY = 5.0, endY = 5.0, boosterAccel = 30.0, boosterMaxSpeed = 28.0 },
+        { kind = "brake",   length = 8.0,  startY = 5.0, endY = 5.0, brakeDecel = 12.0, brakeMinSpeed = 10.0, isBlockBrake = false },
+    }
+    local vTrim = SpeedSim.SimulateChain(trimSegs, fric, 12.0)
+    assertTrue(vTrim >= 23.0 and vTrim <= 25.2,
+        string.format("trim brake slows 28 m/s train accurately over 8m (got %.2f m/s)", vTrim))
+
+    -- Long block brake (40m, 10 m/s^2 decel, 5 m/s target) trims 28 m/s train all the way down to 5.0 m/s
+    local blockFastSegs = {
+        { kind = "station", length = 16.0, startY = 5.0, endY = 5.0, stationExitSpeed = 4.0 },
+        { kind = "launch",  length = 24.0, startY = 5.0, endY = 5.0, boosterAccel = 30.0, boosterMaxSpeed = 28.0 },
+        { kind = "brake",   length = 40.0, startY = 5.0, endY = 5.0, brakeDecel = 10.0, brakeMinSpeed = 5.0, isBlockBrake = true },
+    }
+    local vBlockFast = SpeedSim.SimulateChain(blockFastSegs, fric, 12.0)
+    assertNear(vBlockFast, 5.0, 0.3, "block brake trims fast train cleanly down to 5.0 m/s")
+
+    -- Block brake drive tyres also maintain 5.0 m/s when a slow train enters
+    local blockSlowSegs = {
+        { kind = "station", length = 16.0, startY = 5.0, endY = 5.0, stationExitSpeed = 2.5 },
+        { kind = "brake",   length = 12.0, startY = 5.0, endY = 5.0, brakeDecel = 10.0, brakeMinSpeed = 5.0, isBlockBrake = true },
+    }
+    local vBlockSlow = SpeedSim.SimulateChain(blockSlowSegs, fric, 12.0)
+    assertNear(vBlockSlow, 5.0, 0.3, "block brake drive tyres hold slow train at 5.0 m/s")
+end
+
 print(string.format("Tests complete: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)

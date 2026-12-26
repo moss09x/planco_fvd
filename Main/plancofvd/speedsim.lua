@@ -119,7 +119,7 @@ function SpeedSim.StepSegment(v, seg, frictionMult)
     -- 4. Brakes / Block Brakes / Trim Brakes
     if seg.kind == "brake" then
         local minV = math.max(1.5, seg.brakeMinSpeed or 4.0)
-        local decel = math.max(0.5, seg.brakeDecel or SpeedSim.DEFAULT_BRAKE_DECEL)
+        local decel = math.max(0.5, seg.brakeDecel or (seg.isBlockBrake and 10.0 or SpeedSim.DEFAULT_BRAKE_DECEL))
         local dt = 0.01
         local s = 0.0
         local vSim = vCur
@@ -130,6 +130,10 @@ function SpeedSim.StepSegment(v, seg, frictionMult)
                 local vNext = math.max(minV, vSim + a * dt)
                 s = s + 0.5 * (vSim + vNext) * dt
                 vSim = vNext
+            elseif seg.isBlockBrake then
+                -- Block sections have drive tyres that maintain at least minV
+                vSim = minV
+                s = s + vSim * dt
             else
                 local a = -g * sinTheta - dragAccel(vSim, fMult)
                 local vNext = math.max(1.0, vSim + a * dt)
@@ -138,7 +142,7 @@ function SpeedSim.StepSegment(v, seg, frictionMult)
             end
             iter = iter + 1
         end
-        return math.max(1.0, vSim)
+        return seg.isBlockBrake and math.max(minV, vSim) or math.max(1.0, vSim)
     end
 
     -- 5. Drive Tyres (ECS)
@@ -308,9 +312,10 @@ local function describePC2Section(trackHolder, sec)
         or getParam(tParams, "TrackParam_HydraulicLaunchAcceleration", 19)
         or getParam(tParams, "TrackParam_HoldingSectionReleaseAcceleration", 15)
     local releaseProp = getParam(tParams, "TrackParam_HydraulicLaunchReleaseProportion", 23)
-    local brakeMin = getParam(tParams, "TrackParam_BrakeMinSpeed", 3)
-        or getParam(tParams, "TrackParam_BlockSectionMaxSpeed", 10)
+    local blockMaxSpeed = getParam(tParams, "TrackParam_BlockSectionMaxSpeed", 10)
+    local brakeMin = getParam(tParams, "TrackParam_BrakeMinSpeed", 3) or blockMaxSpeed
     local brakeDecel = getParam(tParams, "TrackParam_BrakeDeceleration", 4)
+    local isBlockBrake = (blockMaxSpeed ~= nil) or (string.find(elemName, "block", 1, true) ~= nil)
     local ecsSpeed = getParam(tParams, "TrackParam_ECSSpeed", 128)
     local stationExit = getParam(tParams, "TrackParam_StationExitSpeed", 6)
         or getParam(tParams, "TrackParam_NonStopStationSpeed", 42)
@@ -341,10 +346,11 @@ local function describePC2Section(trackHolder, sec)
         end
     elseif liftSpeed ~= nil or string.find(elemName, "lift", 1, true) or string.find(elemName, "chain", 1, true) then
         kind = "lift"
-    elseif brakeMin ~= nil or brakeDecel ~= nil
+    elseif brakeMin ~= nil or brakeDecel ~= nil or isBlockBrake
         or string.find(elemName, "brake", 1, true)
         or string.find(elemName, "trim", 1, true)
-        or string.find(elemName, "block", 1, true)
+        or string.find(elemName, "magnetic", 1, true)
+        or string.find(elemName, "eddy", 1, true)
     then
         kind = "brake"
     elseif ecsSpeed ~= nil
@@ -371,6 +377,7 @@ local function describePC2Section(trackHolder, sec)
         holdTargetSpeed = holdTargetSpeed,
         brakeMinSpeed = brakeMin,
         brakeDecel = brakeDecel,
+        isBlockBrake = isBlockBrake,
         ecsSpeed = ecsSpeed,
         stationExitSpeed = stationExit,
     }
@@ -487,37 +494,46 @@ function SpeedSim.SimulateChain(forwardSegs, frictionParam, trainLength)
         if stationExitV ~= nil and sMid <= forwardSegs[1].s1 then
             v = stationExitV
         else
+            local midSeg = segAt(sMid)
             local aNet = -g * avgSin
-            if launchCount > 0 and launchTargetMax ~= nil and v < launchTargetMax then
-                -- PC2 applies full BoosterAcceleration while cars are engaged on the launch track
-                -- (only wait until the train midpoint enters/passes through the launch span).
-                local midSeg = segAt(sMid)
-                if midSeg.kind == "launch" then
-                    local aLaunch = launchAccelSum / launchCount
-                    aNet = aNet + aLaunch
-                    local vSq = v * v + 2.0 * aNet * step
+            if midSeg.kind == "launch" and launchCount > 0 and launchTargetMax ~= nil and v < launchTargetMax then
+                -- PC2 applies full BoosterAcceleration while the train midpoint is on the launch track
+                local aLaunch = launchAccelSum / launchCount
+                aNet = aNet + aLaunch
+                local vSq = v * v + 2.0 * aNet * step
+                local vNext = (vSq > 1.0) and math.sqrt(vSq) or 1.0
+                if vNext > launchTargetMax then
+                    vNext = launchTargetMax
+                end
+                v = vNext
+            elseif midSeg.kind == "brake" then
+                -- Apply full brake deceleration while the train midpoint is on the trim/block brake
+                local drag = dragAccel(v, frictionParam, avgGMag)
+                aNet = aNet - drag
+                local targetMinV = math.max(1.5, midSeg.brakeMinSpeed or 4.0)
+                local decel = math.max(
+                    0.5,
+                    midSeg.brakeDecel or (midSeg.isBlockBrake and 10.0 or SpeedSim.DEFAULT_BRAKE_DECEL)
+                )
+                if v > targetMinV then
+                    local vSq = v * v + 2.0 * (aNet - decel) * step
                     local vNext = (vSq > 1.0) and math.sqrt(vSq) or 1.0
-                    if vNext > launchTargetMax then
-                        vNext = launchTargetMax
+                    if vNext < targetMinV then
+                        vNext = targetMinV
                     end
                     v = vNext
+                elseif midSeg.isBlockBrake then
+                    -- Block sections have drive tyres that maintain at least targetMinV
+                    v = targetMinV
                 else
-                    local drag = dragAccel(v, frictionParam, avgGMag)
-                    local vSq = v * v + 2.0 * (aNet - drag) * step
+                    local vSq = v * v + 2.0 * aNet * step
                     v = (vSq > 1.0) and math.sqrt(vSq) or 1.0
                 end
             else
                 local drag = dragAccel(v, frictionParam, avgGMag)
                 aNet = aNet - drag
-                if brakeDecelSum > 0.0 and brakeMinTarget ~= nil and v > brakeMinTarget then
-                    aNet = aNet - (brakeDecelSum / nPts)
-                end
                 local vSq = v * v + 2.0 * aNet * step
-                local vNext = (vSq > 1.0) and math.sqrt(vSq) or 1.0
-                if brakeDecelSum > 0.0 and brakeMinTarget ~= nil and v >= brakeMinTarget and vNext < brakeMinTarget then
-                    vNext = brakeMinTarget
-                end
-                v = vNext
+                v = (vSq > 1.0) and math.sqrt(vSq) or 1.0
             end
 
             if liftFloorV ~= nil and v < liftFloorV then
@@ -656,6 +672,7 @@ function SpeedSim.EstimateSpeedAtPoint(trackHolder, targetPos, fallbackU, fricti
             holdTargetSpeed = orig.holdTargetSpeed,
             brakeMinSpeed = orig.brakeMinSpeed,
             brakeDecel = orig.brakeDecel,
+            isBlockBrake = orig.isBlockBrake,
             ecsSpeed = orig.ecsSpeed,
             stationExitSpeed = orig.stationExitSpeed,
         }
