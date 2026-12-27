@@ -309,6 +309,7 @@ function Solver.Integrate(params)
 
     local effectiveRollMode = rollMode
     local effectiveRollParam = rollValue
+    local displayTargetWR = nil
 
     if rollMode == Solver.ROLL_QUARTIC_WORLD then
         effectiveRollMode = Solver.ROLL_QUARTIC_DELTA
@@ -352,6 +353,7 @@ function Solver.Integrate(params)
                     targetWR = rollValue + math.pi
                 end
             end
+            displayTargetWR = Easing.wrapAngle(targetWR)
 
             -- Fast coarse secant / fixed-point solve, bounded around x0 so it can never
             -- spiral into an unintended 360-degree barrel roll near vertical singularities,
@@ -431,6 +433,7 @@ function Solver.Integrate(params)
             rollRate = endState.rollRate,
             totalLength = endState.arcLength,
             worldRoll = Vec3.worldRoll(endState.F, endState.R, endState.U),
+            targetWorldRoll = displayTargetWR,
             solvedRollDelta = (rollMode == Solver.ROLL_QUARTIC_WORLD) and effectiveRollParam or nil,
         },
         stalled = endState.stalled,

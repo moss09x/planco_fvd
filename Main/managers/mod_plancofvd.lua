@@ -175,7 +175,7 @@ local function patchWidgetItem(item, plan, rollMode, indexHint)
         item.unit = "none"
         item.value = roundTo(m.duration, 2)
     elseif isBank then
-        local deg = math.deg(m.rollValue or 0.0)
+        local deg = math.deg(plan.displayRollRad or m.rollValue or 0.0)
         if rollMode == Solver.ROLL_CUBIC_RATE then
             item.unit = "none"
             item.value = roundTo(deg, 1)
@@ -1592,12 +1592,18 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         end
     end
 
+    local displayRollRad = mapped.rollValue
+    if self.rollMode == Solver.ROLL_QUARTIC_WORLD and result.endState.targetWorldRoll ~= nil then
+        displayRollRad = result.endState.targetWorldRoll
+    end
+
     self.cachedPlan = {
         startPos = startPos,
         joinPoints = joinPoints,
         segmentDescs = segmentDescs,
         endState = result.endState,
         mapped = mapped,
+        displayRollRad = displayRollRad,
         rollMode = self.rollMode,
         startGn = startGn,
         startGl = startGl,
@@ -1610,7 +1616,7 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
     setDS("endGn", mapped.endGn)
     setDS("startGl", startGl)
     setDS("endGl", mapped.endGl)
-    setDS("rollDisplay", math.deg(mapped.rollValue))
+    setDS("rollDisplay", math.deg(displayRollRad))
     setDS("duration", mapped.duration)
     setDS("sectionLength", result.endState.totalLength)
     setDS("entrySpeed", startSpeed)
