@@ -703,6 +703,44 @@ do
         string.format("over-vertical roll is monotonic (+1=%.1f, +90=%.1f, +180=%.1f)", dP1, dP90, dP180))
 end
 
+-- 27. Target Pitch & Target Yaw Angle Modes (with smooth continuity from any incoming G-force!):
+-- Coming out of a 3.5g, +30 deg climb banked 25 deg at +15 deg heading, simultaneously level out
+-- to exact 0.0 deg Pitch, 0.0 deg World Roll, and 0.0 deg World Yaw (grid-aligned brake run entry)!
+do
+    local yaw0 = math.rad(15.0)
+    local pitch0 = math.rad(25.0)
+    local startF = Vec3.normalize({
+        x = math.cos(pitch0) * math.sin(yaw0),
+        y = math.sin(pitch0),
+        z = math.cos(pitch0) * math.cos(yaw0),
+    })
+    local levelR = Vec3.normalize({ x = startF.z, y = 0, z = -startF.x })
+    local startR = Vec3.rotateAxis(levelR, startF, math.rad(25.0))
+
+    local res = Solver.Integrate({
+        startPos = Vec3.new(0, 15, 0),
+        startF = startF,
+        startR = startR,
+        startSpeed = 24.0,
+        startGn = 3.5,
+        startGl = 0.0,
+        duration = 2.0,
+        pitchMode = Solver.AXIS_ANGLE,
+        targetPitch = 0.0,
+        yawMode = Solver.AXIS_ANGLE,
+        targetYaw = 0.0,
+        rollMode = Solver.ROLL_QUARTIC_WORLD,
+        rollValue = 0.0,
+        baseBank = math.rad(25.0),
+        heartline = 1.1,
+    })
+    local e = res.endState
+    assertNear(res.samples[1].gN, 3.5, 1e-6, "target pitch/yaw preserves incoming 3.5g vertical force smoothly")
+    assertNear(math.deg(e.worldPitch), 0.0, 0.1, "coupled solver levels out dead-on 0.0 deg pitch")
+    assertNear(math.deg(Easing.wrapAngle(e.worldYaw)), 0.0, 0.1, "coupled solver aligns dead-on 0.0 deg yaw")
+    assertNear(math.deg(Easing.wrapAngle(e.worldRoll)), 0.0, 0.1, "coupled solver rolls dead-on 0.0 deg upright")
+end
+
 print(string.format("Tests complete: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)

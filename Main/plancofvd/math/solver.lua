@@ -11,8 +11,15 @@ Solver.ROLL_QUARTIC_DELTA = "quartic_delta"
 Solver.ROLL_QUARTIC_WORLD = "quartic_world"
 Solver.ROLL_CUBIC_RATE = "cubic_rate"
 
+Solver.AXIS_FORCE = "force"
+Solver.AXIS_ANGLE = "angle"
+
 Solver.GRAVITY = 9.81
 Solver.MIN_SPEED = 1.0
+Solver.MIN_VERT_G = -3.0
+Solver.MAX_VERT_G = 6.5
+Solver.MIN_LAT_G = -3.0
+Solver.MAX_LAT_G = 3.0
 
 local GRAV_DIR = { x = 0, y = -1, z = 0 }
 
@@ -232,8 +239,8 @@ local function stepPoint(state, gN, gL, rollRate, heartline, friction, trainLeng
     }
 end
 
---- Runs a single forward integration pass with a fixed rollParam.
-local function runPass(params, rollMode, rollParam, dt, collectSamples)
+--- Runs a single forward integration pass with explicit endGn, endGl, rollMode, and rollParam.
+local function runPass(params, rollMode, rollParam, dt, collectSamples, overrideEndGn, overrideEndGl)
     local duration = math.max(params.duration or 1.0, 0.05)
     local heartline = params.heartline or 0.0
     local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
@@ -245,9 +252,9 @@ local function runPass(params, rollMode, rollParam, dt, collectSamples)
     local liftTail = params.liftTail
 
     local startGn = params.startGn or 1.0
-    local endGn = params.endGn or 1.0
+    local endGn = (overrideEndGn ~= nil) and overrideEndGn or (params.endGn or 1.0)
     local startGl = params.startGl or 0.0
-    local endGl = params.endGl or 0.0
+    local endGl = (overrideEndGl ~= nil) and overrideEndGl or (params.endGl or 0.0)
     local startRollRate = params.startRollRate or 0.0
     local friction = params.friction
 
@@ -300,28 +307,124 @@ local function runPass(params, rollMode, rollParam, dt, collectSamples)
     return state, samples
 end
 
+--- Generic bounded 1D secant solver for Target Pitch (solving endGn) and Target Yaw (solving endGl).
+--- Seeds with a fast 5-point coarse scan on the first pass so steep incoming G-forces can never
+--- trap the solver on the wrong side of a vertical loop, then converges via secant to <0.01 deg.
+local function solveScalar1D(evalErrFn, xInit, lo, hi, probeDelta, maxStep, maxIter, doGridSeed)
+    local x = Easing.clamp(xInit, lo, hi)
+    local bestX = x
+    local bestAbsErr = 1e9
+
+    if doGridSeed then
+        local gridN = 8
+        for g = 0, gridN do
+            local gx = lo + (hi - lo) * (g / gridN)
+            local gErr = evalErrFn(gx, true)
+            if gErr ~= nil and math.abs(gErr) < bestAbsErr then
+                bestAbsErr = math.abs(gErr)
+                bestX = gx
+            end
+        end
+        -- Also evaluate xInit itself
+        local initErr = evalErrFn(x, true)
+        if initErr ~= nil and math.abs(initErr) < bestAbsErr then
+            bestAbsErr = math.abs(initErr)
+            bestX = x
+        end
+        x = bestX
+    end
+
+    local prevX, prevErr = nil, nil
+
+    for _ = 1, maxIter do
+        local err = evalErrFn(x)
+        if err == nil then
+            break
+        end
+        local absErr = math.abs(err)
+        if absErr < bestAbsErr then
+            bestAbsErr = absErr
+            bestX = x
+        end
+        if absErr < 0.0001 then
+            break
+        end
+
+        local step
+        if prevX ~= nil and math.abs(x - prevX) > 1e-6 then
+            local slope = (err - prevErr) / (x - prevX)
+            if math.abs(slope) > 1e-4 then
+                step = Easing.clamp(-err / slope, -maxStep, maxStep)
+            else
+                step = 0.0
+            end
+        else
+            -- First iteration: small probe step to discover exact sign & sensitivity
+            local probeX = Easing.clamp(x + probeDelta, lo, hi)
+            if math.abs(probeX - x) < 1e-5 then
+                probeX = Easing.clamp(x - probeDelta, lo, hi)
+            end
+            local probeErr = evalErrFn(probeX)
+            if probeErr ~= nil and math.abs(probeX - x) > 1e-6 then
+                local slope = (probeErr - err) / (probeX - x)
+                if math.abs(slope) > 1e-4 then
+                    step = Easing.clamp(-err / slope, -maxStep, maxStep)
+                else
+                    step = 0.0
+                end
+            else
+                step = 0.0
+            end
+        end
+
+        prevX, prevErr = x, err
+        local nextX = Easing.clamp(x + step, lo, hi)
+        if math.abs(nextX - x) < 1e-6 then
+            break
+        end
+        x = nextX
+    end
+
+    return bestX
+end
+
 --- Integrates an FVD section according to params.
---- Supports ROLL_QUARTIC_DELTA, ROLL_QUARTIC_WORLD, and ROLL_CUBIC_RATE.
+--- Supports ROLL_QUARTIC_DELTA, ROLL_QUARTIC_WORLD, and ROLL_CUBIC_RATE,
+--- plus optional AXIS_ANGLE target solving for Pitch (targetPitch) and Yaw (targetYaw).
 function Solver.Integrate(params)
     local rollMode = params.rollMode or Solver.ROLL_QUARTIC_DELTA
     local rollValue = params.rollValue or 0.0
+    local pitchMode = params.pitchMode or Solver.AXIS_FORCE
+    local yawMode = params.yawMode or Solver.AXIS_FORCE
     local dt = params.dt or 0.01
+    local coarseDt = math.max(dt * 2.0, 0.02)
 
     local effectiveRollMode = rollMode
     local effectiveRollParam = rollValue
+    local solvedEndGn = params.endGn or 1.0
+    local solvedEndGl = params.endGl or 0.0
     local displayTargetWR = nil
 
-    if rollMode == Solver.ROLL_QUARTIC_WORLD then
-        effectiveRollMode = Solver.ROLL_QUARTIC_DELTA
+    local solvePitch = (pitchMode == Solver.AXIS_ANGLE and params.targetPitch ~= nil)
+    local solveYaw = (yawMode == Solver.AXIS_ANGLE and params.targetYaw ~= nil)
+    local solveRoll = (rollMode == Solver.ROLL_QUARTIC_WORLD)
 
-        -- Initial guess from starting world roll, aligned to the handle's branch (baseBank)
-        -- without wrapping rollValue - startWorldRoll so -180 rolls left and +180 rolls right!
-        -- On dead-vertical climbs/drops (|F.y| > 0.995, where worldRoll is undefined),
-        -- fall back seamlessly to local delta roll so vertical top-hat spirals still work cleanly.
+    if solvePitch then
+        solvedEndGn = 1.0
+    end
+    if solveYaw then
+        solvedEndGl = 0.0
+    end
+
+    -- Prepare World Roll initial branch & vertical-pole detection
+    local rollSetup = nil
+    if solveRoll then
+        effectiveRollMode = Solver.ROLL_QUARTIC_DELTA
         local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
         local rawStartWorldRoll = Vec3.worldRoll(startF, startR, startU)
         if rawStartWorldRoll == nil then
             effectiveRollParam = rollValue - (params.baseBank or 0.0)
+            solveRoll = false
         else
             local startWorldRoll = rawStartWorldRoll
             if params.baseBank ~= nil then
@@ -330,108 +433,274 @@ function Solver.Integrate(params)
                 startWorldRoll = startWorldRoll + turns * twoPi
             end
             local x0 = rollValue - startWorldRoll
-
-            -- Detect if the zero-roll baseline crosses over the vertical pole (e.g. top of a vertical
-            -- loop / Immelmann). Crossing vertical flips worldRoll by 180 deg purely due to gimbal
-            -- coordinates; shifting targetWorldRoll by that 180-deg pole flip keeps roll 100% smooth
-            -- and monotonic across 0 -> +/-1 -> +/-90 -> +/-180 (zero snap at +/-1 deg and no reversal!).
-            local coarseDt = math.max(dt * 2.0, 0.02)
             local targetWR = rollValue
             local poleFlipped = false
-            do
-                local zeroEnd, zeroSamples = runPass(params, Solver.ROLL_QUARTIC_DELTA, 0.0, coarseDt, true)
-                local maxAbsFy = 0.0
-                for i = 1, #zeroSamples do
-                    local afy = math.abs(zeroSamples[i].F.y)
-                    if afy > maxAbsFy then
-                        maxAbsFy = afy
-                    end
-                end
-                local endWR0 = Vec3.worldRoll(zeroEnd.F, zeroEnd.R, zeroEnd.U)
-                if maxAbsFy > 0.94 and (endWR0 == nil or math.abs(Easing.wrapAngle(startWorldRoll - endWR0)) > math.rad(110.0)) then
-                    poleFlipped = true
-                    targetWR = rollValue + math.pi
-                end
+            -- Only run vertical-pole flip check when pitch isn't explicitly constrained away from vertical
+            local zeroEnd, zeroSamples = runPass(params, Solver.ROLL_QUARTIC_DELTA, 0.0, coarseDt, true, solvedEndGn, solvedEndGl)
+            local maxAbsFy = 0.0
+            for i = 1, #zeroSamples do
+                local afy = math.abs(zeroSamples[i].F.y)
+                if afy > maxAbsFy then maxAbsFy = afy end
+            end
+            local endWR0 = Vec3.worldRoll(zeroEnd.F, zeroEnd.R, zeroEnd.U)
+            if not solvePitch and maxAbsFy > 0.94 and (endWR0 == nil or math.abs(Easing.wrapAngle(startWorldRoll - endWR0)) > math.rad(110.0)) then
+                poleFlipped = true
+                targetWR = rollValue + math.pi
             end
             displayTargetWR = Easing.wrapAngle(targetWR)
-
-            -- Fast coarse secant / fixed-point solve, bounded around x0 so it can never
-            -- spiral into an unintended 360-degree barrel roll near vertical singularities,
-            -- while tracking the best solution found across iterations.
-            local skipSolve = poleFlipped and math.abs(x0) < math.rad(0.5) and math.abs(params.startRollRate or 0.0) < math.rad(1.0)
-            if skipSolve then
+            local skipRoll = poleFlipped and math.abs(x0) < math.rad(0.5) and math.abs(params.startRollRate or 0.0) < math.rad(1.0)
+            if skipRoll then
                 effectiveRollParam = 0.0
+                solveRoll = false
             else
-                local prevX, prevErr = nil, nil
-                local x = x0
-                local bestX = x0
-                local bestAbsErr = 1e9
-                local maxCorrection = math.rad(145.0)
-
-                for _ = 1, 16 do
-                    local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, coarseDt, false)
-                    local endAbsFy = math.abs(endSt.F.y)
-                    -- Near-vertical endpoints (|F.y| > 0.96, pitch > 74 deg) have singular worldRoll;
-                    -- stop chasing gimbal noise and keep the clean, stable bestX found so far.
-                    if endAbsFy > 0.96 then
-                        break
-                    end
-                    local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
-                    if endWR == nil then
-                        break
-                    end
-                    local err = Easing.wrapAngle(targetWR - endWR)
-                    local absErr = math.abs(err)
-                    if absErr < bestAbsErr then
-                        bestAbsErr = absErr
-                        bestX = x
-                    end
-                    if absErr < 0.0003 then
-                        break
-                    end
-
-                    -- Smoothly damp precession correction as endpoint approaches vertical (|F.y| in 0.88..0.96)
-                    local poleWeight = 1.0 - Easing.cubicStep((endAbsFy - 0.88) / 0.08)
-                    local step
-                    if prevX ~= nil and math.abs(x - prevX) > 1e-5 then
-                        local slope = (err - prevErr) / (x - prevX)
-                        if slope < -0.25 and slope > -4.0 then
-                            step = Easing.clamp(-err / slope, -math.rad(45.0), math.rad(45.0))
-                        else
-                            step = Easing.clamp(err * 0.7, -math.rad(35.0), math.rad(35.0))
-                        end
-                    else
-                        step = Easing.clamp(err, -math.rad(45.0), math.rad(45.0))
-                    end
-                    step = step * poleWeight
-
-                    prevX, prevErr = x, err
-                    x = Easing.clamp(x + step, x0 - maxCorrection, x0 + maxCorrection)
-                    if math.abs(step) < 1e-5 then
-                        break
-                    end
-                end
-
-                -- 4 quick fine-dt polishing steps (clamped to +/-5 deg) so final high-res integration
-                -- lands within <0.01 deg (clean .0 deg readout across the entire sweep!)
-                for _ = 1, 4 do
-                    local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, bestX, dt, false)
-                    local endAbsFy = math.abs(endSt.F.y)
-                    if endAbsFy > 0.97 then break end
-                    local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
-                    if endWR == nil then break end
-                    local err = Easing.wrapAngle(targetWR - endWR)
-                    if math.abs(err) < 0.0001 then break end
-                    local polishStep = Easing.clamp(err, -math.rad(5.0), math.rad(5.0))
-                    bestX = Easing.clamp(bestX + polishStep, x0 - maxCorrection, x0 + maxCorrection)
-                end
-
-                effectiveRollParam = bestX
+                effectiveRollParam = x0
+                rollSetup = {
+                    x0 = x0,
+                    targetWR = targetWR,
+                    maxCorrection = math.rad(145.0),
+                }
             end
         end
     end
 
-    local endState, samples = runPass(params, effectiveRollMode, effectiveRollParam, dt, true)
+    local function runWorldRollSolve(stepDt, maxIter, polishOnly)
+        if not solveRoll or rollSetup == nil then
+            return
+        end
+        local x0 = rollSetup.x0
+        local targetWR = rollSetup.targetWR
+        local maxCorrection = rollSetup.maxCorrection
+
+        if polishOnly then
+            local bestX = effectiveRollParam
+            for _ = 1, maxIter do
+                local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, bestX, stepDt, false, solvedEndGn, solvedEndGl)
+                local endAbsFy = math.abs(endSt.F.y)
+                if endAbsFy > 0.97 then break end
+                local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
+                if endWR == nil then break end
+                local err = Easing.wrapAngle(targetWR - endWR)
+                if math.abs(err) < 0.0001 then break end
+                local polishStep = Easing.clamp(err, -math.rad(5.0), math.rad(5.0))
+                bestX = Easing.clamp(bestX + polishStep, x0 - maxCorrection, x0 + maxCorrection)
+            end
+            effectiveRollParam = bestX
+            return
+        end
+
+        local prevX, prevErr = nil, nil
+        local x = effectiveRollParam
+        local bestX = x
+        local bestAbsErr = 1e9
+
+        for _ = 1, maxIter do
+            local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, stepDt, false, solvedEndGn, solvedEndGl)
+            local endAbsFy = math.abs(endSt.F.y)
+            if endAbsFy > 0.96 then break end
+            local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
+            if endWR == nil then break end
+            local err = Easing.wrapAngle(targetWR - endWR)
+            local absErr = math.abs(err)
+            if absErr < bestAbsErr then
+                bestAbsErr = absErr
+                bestX = x
+            end
+            if absErr < 0.0003 then break end
+
+            local poleWeight = 1.0 - Easing.cubicStep((endAbsFy - 0.88) / 0.08)
+            local step
+            if prevX ~= nil and math.abs(x - prevX) > 1e-5 then
+                local slope = (err - prevErr) / (x - prevX)
+                if slope < -0.25 and slope > -4.0 then
+                    step = Easing.clamp(-err / slope, -math.rad(45.0), math.rad(45.0))
+                else
+                    step = Easing.clamp(err * 0.7, -math.rad(35.0), math.rad(35.0))
+                end
+            else
+                step = Easing.clamp(err, -math.rad(45.0), math.rad(45.0))
+            end
+            step = step * poleWeight
+
+            prevX, prevErr = x, err
+            x = Easing.clamp(x + step, x0 - maxCorrection, x0 + maxCorrection)
+            if math.abs(step) < 1e-5 then break end
+        end
+
+        effectiveRollParam = bestX
+    end
+
+    local function runPitchSolve(stepDt, maxIter, doSeed)
+        if not solvePitch then return end
+        local targetP = params.targetPitch
+        local startF0 = Vec3.normalize(params.startF)
+        solvedEndGn = solveScalar1D(
+            function(candGn, isSeeding)
+                local endSt = runPass(params, effectiveRollMode, effectiveRollParam, stepDt, false, candGn, solvedEndGl)
+                -- During grid seeding, avoid picking an over-the-top backward loop branch when leveling out
+                if isSeeding and Vec3.dot(endSt.F, startF0) < -0.2 then
+                    return nil
+                end
+                return targetP - Vec3.worldPitch(endSt.F)
+            end,
+            solvedEndGn,
+            Solver.MIN_VERT_G,
+            Solver.MAX_VERT_G,
+            0.25,
+            2.5,
+            maxIter,
+            doSeed
+        )
+    end
+
+    local function runYawSolve(stepDt, maxIter, doSeed)
+        if not solveYaw then return end
+        local targetY = params.targetYaw
+        solvedEndGl = solveScalar1D(
+            function(candGl)
+                local endSt = runPass(params, effectiveRollMode, effectiveRollParam, stepDt, false, solvedEndGn, candGl)
+                local endY = Vec3.worldYaw(endSt.F)
+                if endY == nil then return nil end
+                return Easing.wrapAngle(targetY - endY)
+            end,
+            solvedEndGl,
+            Solver.MIN_LAT_G,
+            Solver.MAX_LAT_G,
+            0.2,
+            1.5,
+            maxIter,
+            doSeed
+        )
+    end
+
+    -- Coarse coupled alternating passes (handles Pitch + Yaw + World Roll simultaneously!)
+    local numOuter = ((solvePitch or solveYaw) and solveRoll) and 6 or ((solvePitch and solveYaw) and 4 or 1)
+    for passIdx = 1, numOuter do
+        local rollIters = (passIdx == 1) and 16 or 8
+        local axisIters = (passIdx == 1) and 12 or 6
+        local doSeed = (passIdx == 1)
+        runPitchSolve(coarseDt, axisIters, doSeed)
+        runYawSolve(coarseDt, axisIters, doSeed)
+        runWorldRollSolve(coarseDt, rollIters, false)
+    end
+
+    -- Coupled Newton polish when 2 or 3 axes are constrained simultaneously (quadratic convergence to <0.005 deg!)
+    local activeCount = (solvePitch and 1 or 0) + (solveYaw and 1 or 0) + (solveRoll and 1 or 0)
+    if activeCount >= 2 then
+        local function evalResidual(gn, gl, rp, stepDt)
+            local st = runPass(params, effectiveRollMode, rp, stepDt, false, gn, gl)
+            local res = {}
+            if solvePitch then
+                res[#res + 1] = params.targetPitch - Vec3.worldPitch(st.F)
+            end
+            if solveYaw then
+                local wy = Vec3.worldYaw(st.F)
+                if wy == nil then return nil end
+                res[#res + 1] = Easing.wrapAngle(params.targetYaw - wy)
+            end
+            if solveRoll then
+                local wr = Vec3.worldRoll(st.F, st.R, st.U)
+                if wr == nil then return nil end
+                res[#res + 1] = Easing.wrapAngle(rollSetup.targetWR - wr)
+            end
+            return res
+        end
+
+        local function solveLinear(A, b)
+            local n = #b
+            local M = {}
+            for i = 1, n do
+                M[i] = {}
+                for j = 1, n do M[i][j] = A[i][j] end
+                M[i][n + 1] = b[i]
+            end
+            for col = 1, n do
+                local piv = col
+                for r = col + 1, n do
+                    if math.abs(M[r][col]) > math.abs(M[piv][col]) then piv = r end
+                end
+                if math.abs(M[piv][col]) < 1e-8 then return nil end
+                if piv ~= col then M[col], M[piv] = M[piv], M[col] end
+                local inv = 1.0 / M[col][col]
+                for r = col + 1, n do
+                    local f = M[r][col] * inv
+                    for j = col, n + 1 do
+                        M[r][j] = M[r][j] - f * M[col][j]
+                    end
+                end
+            end
+            local sol = {}
+            for i = n, 1, -1 do
+                local s = M[i][n + 1]
+                for j = i + 1, n do s = s - M[i][j] * sol[j] end
+                sol[i] = s / M[i][i]
+            end
+            return sol
+        end
+
+        for _ = 1, 4 do
+            local r0 = evalResidual(solvedEndGn, solvedEndGl, effectiveRollParam, dt)
+            if r0 == nil then break end
+            local maxErr = 0.0
+            for i = 1, #r0 do
+                if math.abs(r0[i]) > maxErr then maxErr = math.abs(r0[i]) end
+            end
+            if maxErr < 0.0001 then break end
+
+            -- Build numerical Jacobian J[:, col] = (r(x + eps) - r0) / eps
+            local n = #r0
+            local J = {}
+            for i = 1, n do J[i] = {} end
+            local col = 0
+            local epsG = 0.02
+            local epsR = 0.01
+
+            if solvePitch then
+                col = col + 1
+                local rp = evalResidual(solvedEndGn + epsG, solvedEndGl, effectiveRollParam, dt)
+                if rp == nil then break end
+                for i = 1, n do J[i][col] = (rp[i] - r0[i]) / epsG end
+            end
+            if solveYaw then
+                col = col + 1
+                local ry = evalResidual(solvedEndGn, solvedEndGl + epsG, effectiveRollParam, dt)
+                if ry == nil then break end
+                for i = 1, n do J[i][col] = (ry[i] - r0[i]) / epsG end
+            end
+            if solveRoll then
+                col = col + 1
+                local rr = evalResidual(solvedEndGn, solvedEndGl, effectiveRollParam + epsR, dt)
+                if rr == nil then break end
+                for i = 1, n do J[i][col] = (rr[i] - r0[i]) / epsR end
+            end
+
+            local negR = {}
+            for i = 1, n do negR[i] = -r0[i] end
+            local delta = solveLinear(J, negR)
+            if delta == nil then break end
+
+            local idx = 0
+            if solvePitch then
+                idx = idx + 1
+                solvedEndGn = Easing.clamp(solvedEndGn + Easing.clamp(delta[idx], -1.5, 1.5), Solver.MIN_VERT_G, Solver.MAX_VERT_G)
+            end
+            if solveYaw then
+                idx = idx + 1
+                solvedEndGl = Easing.clamp(solvedEndGl + Easing.clamp(delta[idx], -1.0, 1.0), Solver.MIN_LAT_G, Solver.MAX_LAT_G)
+            end
+            if solveRoll then
+                idx = idx + 1
+                local rStep = Easing.clamp(delta[idx], -math.rad(25.0), math.rad(25.0))
+                effectiveRollParam = Easing.clamp(effectiveRollParam + rStep, rollSetup.x0 - rollSetup.maxCorrection, rollSetup.x0 + rollSetup.maxCorrection)
+            end
+        end
+    else
+        -- Single-axis fine-dt polish
+        if solvePitch then runPitchSolve(dt, 4, false) end
+        if solveYaw then runYawSolve(dt, 4, false) end
+        if solveRoll then runWorldRollSolve(dt, 4, true) end
+    end
+
+    local endState, samples = runPass(params, effectiveRollMode, effectiveRollParam, dt, true, solvedEndGn, solvedEndGl)
 
     return {
         samples = samples,
@@ -447,6 +716,8 @@ function Solver.Integrate(params)
             rollRate = endState.rollRate,
             totalLength = endState.arcLength,
             worldRoll = Vec3.worldRoll(endState.F, endState.R, endState.U),
+            worldPitch = Vec3.worldPitch(endState.F),
+            worldYaw = Vec3.worldYaw(endState.F),
             targetWorldRoll = displayTargetWR,
             solvedRollDelta = (rollMode == Solver.ROLL_QUARTIC_WORLD) and effectiveRollParam or nil,
         },

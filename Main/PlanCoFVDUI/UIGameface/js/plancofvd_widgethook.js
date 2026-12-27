@@ -3,8 +3,12 @@ import { CoasterWidget } from "/js/project/modules/coasterWidgets/components/Coa
 
 const feState = {
     handlesActive: false,
+    pitchMode: "force",
+    yawMode: "force",
     endGn: 1.0,
     endGl: 0.0,
+    pitchDisplay: 0.0,
+    yawDisplay: 0.0,
     rollDisplay: 0.0,
     rollMode: "quartic_world",
     duration: 1.0,
@@ -12,15 +16,22 @@ const feState = {
 
 function fmt(n, dp = 1) {
     if (typeof n !== "number" || Number.isNaN(n)) return "0.0";
-    return n.toFixed(dp);
+    const s = n.toFixed(dp);
+    return s === "-0.0" ? "0.0" : s;
 }
 
 function formatLabelForWidget(id, icon) {
     const key = ((id || "") + " " + (icon || "")).toLowerCase();
     if (key.includes("vertical")) {
+        if (feState.pitchMode === "angle") {
+            return `${fmt(feState.pitchDisplay, 1)}°`;
+        }
         return `${fmt(feState.endGn, 1)} g`;
     }
     if (key.includes("horizontal")) {
+        if (feState.yawMode === "angle") {
+            return `${fmt(feState.yawDisplay, 1)}°`;
+        }
         return `${fmt(feState.endGl, 1)} g`;
     }
     if (key.includes("length")) {

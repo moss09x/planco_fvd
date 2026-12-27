@@ -38,6 +38,16 @@ function PlanCoFVDUI:AddListener_RollModeChanged(_callback, _self)
     self:AddEventListener("PlanCoFVD_RollModeChanged", 1, _callback, _self)
 end
 
+function PlanCoFVDUI:AddListener_PitchModeChanged(_callback, _self)
+    ---@diagnostic disable-next-line: undefined-field
+    self:AddEventListener("PlanCoFVD_PitchModeChanged", 1, _callback, _self)
+end
+
+function PlanCoFVDUI:AddListener_YawModeChanged(_callback, _self)
+    ---@diagnostic disable-next-line: undefined-field
+    self:AddEventListener("PlanCoFVD_YawModeChanged", 1, _callback, _self)
+end
+
 function PlanCoFVDUI:AddListener_HeartlineChanged(_callback, _self)
     ---@diagnostic disable-next-line: undefined-field
     self:AddEventListener("PlanCoFVD_HeartlineChanged", 1, _callback, _self)

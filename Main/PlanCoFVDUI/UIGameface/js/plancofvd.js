@@ -43,6 +43,12 @@ const ROLL_LABELS = [
     Format.stringLiteral("Cubic (deg/s)"),
 ];
 
+const AXIS_MODES = ["force", "angle"];
+const AXIS_LABELS = [
+    Format.stringLiteral("Force (g)"),
+    Format.stringLiteral("Angle (°)"),
+];
+
 function fmt(n, dp = 1) {
     if (typeof n !== "number" || Number.isNaN(n)) return (0).toFixed(dp);
     return n.toFixed(dp);
@@ -57,6 +63,8 @@ class PlanCoFVDOverlay extends preact.Component {
         visible: false,
         enabled: false,
         elementSuspended: false,
+        pitchMode: "force",
+        yawMode: "force",
         rollMode: "quartic_world",
         heartlineAuto: true,
         heartline: 1.1,
@@ -68,6 +76,8 @@ class PlanCoFVDOverlay extends preact.Component {
         endGn: 1.0,
         startGl: 0.0,
         endGl: 0.0,
+        pitchDisplay: 0.0,
+        yawDisplay: 0.0,
         rollDisplay: 0.0,
         duration: 1.0,
         exitSpeed: 20.0,
@@ -84,6 +94,8 @@ class PlanCoFVDOverlay extends preact.Component {
         const keys = [
             "enabled",
             "elementSuspended",
+            "pitchMode",
+            "yawMode",
             "rollMode",
             "heartlineAuto",
             "heartline",
@@ -95,6 +107,8 @@ class PlanCoFVDOverlay extends preact.Component {
             "endGn",
             "startGl",
             "endGl",
+            "pitchDisplay",
+            "yawDisplay",
             "rollDisplay",
             "duration",
             "exitSpeed",
@@ -137,6 +151,18 @@ class PlanCoFVDOverlay extends preact.Component {
         const mode = ROLL_MODES[idx] || "quartic_world";
         this.setState({ rollMode: mode });
         Engine.sendEvent("PlanCoFVD_RollModeChanged", mode);
+    };
+
+    onPitchModeIndexChanged = (idx) => {
+        const mode = AXIS_MODES[idx] || "force";
+        this.setState({ pitchMode: mode });
+        Engine.sendEvent("PlanCoFVD_PitchModeChanged", mode);
+    };
+
+    onYawModeIndexChanged = (idx) => {
+        const mode = AXIS_MODES[idx] || "force";
+        this.setState({ yawMode: mode });
+        Engine.sendEvent("PlanCoFVD_YawModeChanged", mode);
     };
 
     onOverrideSpeedToggle = (overrideOn) => {
@@ -183,6 +209,8 @@ class PlanCoFVDOverlay extends preact.Component {
         }
 
         const rollIdx = Math.max(0, ROLL_MODES.indexOf(state.rollMode));
+        const pitchIdx = Math.max(0, AXIS_MODES.indexOf(state.pitchMode));
+        const yawIdx = Math.max(0, AXIS_MODES.indexOf(state.yawMode));
         const rollText =
             state.rollMode === "cubic_rate"
                 ? `${fmt(state.rollDisplay, 1)} °/s`
@@ -277,6 +305,30 @@ class PlanCoFVDOverlay extends preact.Component {
                     "div",
                     { className: "PlanCoFVDUI_card" },
                     preact.h("div", { className: "PlanCoFVDUI_cardTitle" }, "Settings"),
+                    preact.h(
+                        "div",
+                        { className: "PlanCoFVDUI_cardRow" },
+                        preact.h(ListStepperRow, {
+                            showInputIcon: true,
+                            modal: true,
+                            label: Format.stringLiteral("Pitch Mode"),
+                            items: AXIS_LABELS,
+                            listIndex: pitchIdx,
+                            onChange: this.onPitchModeIndexChanged,
+                        })
+                    ),
+                    preact.h(
+                        "div",
+                        { className: "PlanCoFVDUI_cardRow" },
+                        preact.h(ListStepperRow, {
+                            showInputIcon: true,
+                            modal: true,
+                            label: Format.stringLiteral("Yaw Mode"),
+                            items: AXIS_LABELS,
+                            listIndex: yawIdx,
+                            onChange: this.onYawModeIndexChanged,
+                        })
+                    ),
                     preact.h(
                         "div",
                         { className: "PlanCoFVDUI_cardRow" },

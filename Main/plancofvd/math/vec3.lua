@@ -94,6 +94,23 @@ function Vec3.worldRoll(F, R, U)
     return math.atan(sinRoll, cosRoll)
 end
 
+--- Computes the world-space pitch angle in radians of forward vector F (-pi/2 to +pi/2).
+--- +pi/2 = straight up, 0 = level horizontal, -pi/2 = straight down.
+function Vec3.worldPitch(F)
+    local fy = F.y
+    if fy > 1.0 then fy = 1.0 elseif fy < -1.0 then fy = -1.0 end
+    return math.asin(fy)
+end
+
+--- Computes the world-space heading (yaw) angle in radians of forward vector F (-pi to +pi).
+--- Returns nil when track is nearly vertical (|F.y| > 0.995).
+function Vec3.worldYaw(F)
+    if math.abs(F.y) > 0.995 then
+        return nil
+    end
+    return math.atan(F.x, F.z)
+end
+
 --- Returns the angle in radians between two unit vectors.
 function Vec3.angleBetween(a, b)
     local d = Vec3.dot(a, b)
