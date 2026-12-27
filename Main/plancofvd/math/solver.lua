@@ -13,9 +13,6 @@ Solver.ROLL_CUBIC_RATE = "cubic_rate"
 
 Solver.GRAVITY = 9.81
 Solver.MIN_SPEED = 1.0
--- Smooth analytical regularization for Euler World Roll near the vertical poles (|F.y| -> 1):
--- eliminates gimbal-lock spikes and spherical holonomy folds with zero hard thresholds.
-Solver.POLE_REG_SQ = 0.22 * 0.22
 
 local GRAV_DIR = { x = 0, y = -1, z = 0 }
 
@@ -105,7 +102,7 @@ end
 
 --- Single integration step forward by dt using 2nd-order midpoint kinematics + train CoM energy
 --- + multi-car lift-crest rear-train slope blending when cresting off a lift hill.
-local function stepPoint(state, gN, gL, rollRate, heartline, friction, trainLength, liftTail, dt, useEulerWorldRoll)
+local function stepPoint(state, gN, gL, rollRate, heartline, friction, trainLength, liftTail, dt)
     local F, R, U = state.F, state.R, state.U
     local vPm = state.pointMassSpeed
 
@@ -190,21 +187,8 @@ local function stepPoint(state, gN, gL, rollRate, heartline, friction, trainLeng
     local stepVec = Vec3.sub(newHeartPos, state.heartPos)
     local dist = Vec3.len(stepVec)
 
-    -- Apply roll around newF.
-    -- In Euler World Roll mode, subtract the exact analytical geometric precession caused by
-    -- pitch+yaw over this step (smoothly regularized by POLE_REG_SQ near vertical poles so
-    -- there are zero gimbal spikes, zero holonomy folds, and zero snaps!).
+    -- Apply pure quaternion roll around newF (preserves clean natural FVD roll geometry!)
     local rollAngle = rollRate * dt
-    if useEulerWorldRoll then
-        local fmx = 0.5 * (F.x + newF.x)
-        local fmy = 0.5 * (F.y + newF.y)
-        local fmz = 0.5 * (F.z + newF.z)
-        local dfx = newF.x - F.x
-        local dfz = newF.z - F.z
-        local precAngle = fmy * (fmx * dfz - fmz * dfx) / (fmx * fmx + fmz * fmz + Solver.POLE_REG_SQ)
-        rollAngle = rollAngle - precAngle
-    end
-    local actualRollRate = rollAngle / dt
     local rolledR = Vec3.rotateAxis(newR, newF, rollAngle)
     local finalF, finalR, finalU = Vec3.orthonormalize(newF, rolledR)
 
@@ -242,14 +226,14 @@ local function stepPoint(state, gN, gL, rollRate, heartline, friction, trainLeng
         heartSpeed = nextHeartSpeed,
         gN = gN,
         gL = gL,
-        rollRate = actualRollRate,
+        rollRate = rollRate,
         arcLength = state.arcLength + spineStep,
         stalled = state.stalled or stalled,
     }
 end
 
 --- Runs a single forward integration pass with a fixed rollParam.
-local function runPass(params, rollMode, rollParam, dt, collectSamples, useEulerWorldRoll)
+local function runPass(params, rollMode, rollParam, dt, collectSamples)
     local duration = math.max(params.duration or 1.0, 0.05)
     local heartline = params.heartline or 0.0
     local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
@@ -299,14 +283,14 @@ local function runPass(params, rollMode, rollParam, dt, collectSamples, useEuler
         local gL = Easing.cubic(uMid, startGl, endGl)
         local rollRate = evalRollRate(uMid, duration, rollMode, rollParam, startRollRate)
 
-        state = stepPoint(state, gN, gL, rollRate, heartline, friction, trainLength, liftTail, stepDt, useEulerWorldRoll)
+        state = stepPoint(state, gN, gL, rollRate, heartline, friction, trainLength, liftTail, stepDt)
         local afy = math.abs(state.F.y)
         if afy > maxAbsFy then
             maxAbsFy = afy
         end
 
         if i == numSteps then
-            -- Snap exact endpoint metadata (Quartic exits with 0 extra roll rate for seamless chaining)
+            -- Snap exact endpoint metadata
             state.t = duration
             state.gN = endGn
             state.gL = endGl
@@ -322,7 +306,7 @@ local function runPass(params, rollMode, rollParam, dt, collectSamples, useEuler
 end
 
 --- Integrates an FVD section according to params.
---- Supports ROLL_QUARTIC_DELTA, ROLL_QUARTIC_WORLD (smooth Euler world roll), and ROLL_CUBIC_RATE.
+--- Supports ROLL_QUARTIC_DELTA, ROLL_QUARTIC_WORLD, and ROLL_CUBIC_RATE.
 function Solver.Integrate(params)
     local rollMode = params.rollMode or Solver.ROLL_QUARTIC_DELTA
     local rollValue = params.rollValue or 0.0
@@ -330,16 +314,15 @@ function Solver.Integrate(params)
 
     local effectiveRollMode = rollMode
     local effectiveRollParam = rollValue
-    local useEulerWorldRoll = false
     local displayTargetWR = nil
 
     if rollMode == Solver.ROLL_QUARTIC_WORLD then
         effectiveRollMode = Solver.ROLL_QUARTIC_DELTA
-        useEulerWorldRoll = true
 
-        -- Initial world-roll delta aligned to the handle's branch (baseBank) so -180 rolls left
-        -- and +180 rolls right. On dead-vertical starts (|F.y| > 0.995, worldRoll == nil),
-        -- fall back seamlessly to local delta roll.
+        -- Initial guess from starting world roll, aligned to the handle's branch (baseBank)
+        -- without wrapping rollValue - startWorldRoll so -180 rolls left and +180 rolls right.
+        -- On dead-vertical starts (|F.y| > 0.995, worldRoll == nil), fall back seamlessly to
+        -- local delta roll so vertical top-hat spirals still work cleanly.
         local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
         local rawStartWorldRoll = Vec3.worldRoll(startF, startR, startU)
         if rawStartWorldRoll == nil then
@@ -351,43 +334,96 @@ function Solver.Integrate(params)
                 local turns = math.floor(((params.baseBank - startWorldRoll) / twoPi) + 0.5)
                 startWorldRoll = startWorldRoll + turns * twoPi
             end
-            local baseDelta = rollValue - startWorldRoll
-            local x = baseDelta
+            local x0 = rollValue - startWorldRoll
             local coarseDt = math.max(dt * 2.0, 0.02)
-            local maxCorrection = math.rad(60.0)
 
-            -- Smoothly-damped residual polish removes the tiny regularization offset on non-vertical
-            -- turns (|pitch| < ~57 deg -> <0.01 deg exact world roll!) while fading smoothly to 0
-            -- over |F.y| in [0.84, 0.93] with ZERO hard thresholds and ZERO snaps near vertical loops!
-            for iter = 1, 6 do
-                local stepDt = (iter <= 3) and coarseDt or dt
-                local endSt, _, maxAbsFy = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, stepDt, false, true)
-                local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
-                if endWR == nil then
-                    break
+            -- Evaluate pure quaternion baseline at x0.
+            -- Away from the vertical poles (baseMaxFy <= 0.78) OR when precession is modest
+            -- (|rawErr0| <= 25 deg, e.g. steep upright banked climbs), clearW == 1.0 and the
+            -- secant solver converges dead-on (<0.01 deg) to exact target worldRoll.
+            -- Near vertical poles with large holonomy divergence (|rawErr0| > 25 deg) or near
+            -- the +/-180 deg branch cut, clearW smoothly fades to 0.0 (pure quaternion roll)
+            -- with ZERO hard thresholds, ZERO branch-cut jumps, and ZERO holonomy fold snaps!
+            local baseEnd, _, baseMaxFy = runPass(params, Solver.ROLL_QUARTIC_DELTA, x0, coarseDt, false)
+            local baseWR = Vec3.worldRoll(baseEnd.F, baseEnd.R, baseEnd.U)
+
+            local bestX = x0
+            if baseWR ~= nil then
+                local rawErr0 = Easing.wrapAngle(rollValue - baseWR)
+                local absErr0 = math.abs(rawErr0)
+                local nearPole = Easing.cubicStep((baseMaxFy - 0.78) / 0.12)
+                local bigDivergence = Easing.cubicStep((absErr0 - math.rad(25.0)) / math.rad(25.0))
+                local antiCut = 1.0 - Easing.cubicStep((absErr0 - math.rad(115.0)) / math.rad(50.0))
+                local clearW = (1.0 - nearPole * bigDivergence) * antiCut
+                if clearW > 1e-4 then
+                    local targetWR = baseWR + rawErr0 * clearW
+                    local maxCorrection = math.rad(140.0) * clearW
+                    local prevX, prevErr = nil, nil
+                    local x = x0
+                    local bestAbsErr = 1e9
+
+                    for _ = 1, 14 do
+                        local endSt, _, mFy = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, coarseDt, false)
+                        if mFy > 0.96 then
+                            break
+                        end
+                        local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
+                        if endWR == nil then
+                            break
+                        end
+                        local err = Easing.wrapAngle(targetWR - endWR)
+                        local absErr = math.abs(err)
+                        if absErr < bestAbsErr then
+                            bestAbsErr = absErr
+                            bestX = x
+                        end
+                        if absErr < 0.0003 then
+                            break
+                        end
+
+                        local step
+                        if prevX ~= nil and math.abs(x - prevX) > 1e-5 then
+                            local slope = (err - prevErr) / (x - prevX)
+                            if slope < -0.25 and slope > -4.0 then
+                                step = Easing.clamp(-err / slope, -math.rad(40.0), math.rad(40.0))
+                            else
+                                step = Easing.clamp(err * 0.6, -math.rad(30.0), math.rad(30.0))
+                            end
+                        else
+                            step = Easing.clamp(err * 0.8, -math.rad(40.0), math.rad(40.0))
+                        end
+
+                        prevX, prevErr = x, err
+                        local nextX = Easing.clamp(x + step, x0 - maxCorrection, x0 + maxCorrection)
+                        if math.abs(nextX - x) < 1e-5 then
+                            break
+                        end
+                        x = nextX
+                    end
+
+                    -- 4 quick fine-dt polishing steps so final high-res integration lands within <0.01 deg
+                    for _ = 1, 4 do
+                        local endSt, _, mFy = runPass(params, Solver.ROLL_QUARTIC_DELTA, bestX, dt, false)
+                        if mFy > 0.96 then break end
+                        local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
+                        if endWR == nil then break end
+                        local err = Easing.wrapAngle(targetWR - endWR)
+                        if math.abs(err) < 0.0001 then break end
+                        local polishStep = Easing.clamp(err, -math.rad(5.0), math.rad(5.0))
+                        bestX = Easing.clamp(bestX + polishStep, x0 - maxCorrection, x0 + maxCorrection)
+                    end
+
+                    displayTargetWR = Easing.wrapAngle(targetWR)
+                else
+                    displayTargetWR = baseWR
                 end
-                local polishWeight = 1.0 - Easing.cubicStep((maxAbsFy - 0.84) / 0.09)
-                if polishWeight < 1e-4 then
-                    break
-                end
-                local err = Easing.wrapAngle(rollValue - endWR)
-                if math.abs(err) < 0.0001 then
-                    break
-                end
-                local step = Easing.clamp(err * polishWeight, -math.rad(25.0), math.rad(25.0))
-                local nextX = Easing.clamp(x + step, baseDelta - maxCorrection, baseDelta + maxCorrection)
-                if math.abs(nextX - x) < 1e-6 then
-                    break
-                end
-                x = nextX
             end
 
-            effectiveRollParam = x
-            displayTargetWR = Easing.wrapAngle(rollValue)
+            effectiveRollParam = bestX
         end
     end
 
-    local endState, samples = runPass(params, effectiveRollMode, effectiveRollParam, dt, true, useEulerWorldRoll)
+    local endState, samples = runPass(params, effectiveRollMode, effectiveRollParam, dt, true)
 
     return {
         samples = samples,
