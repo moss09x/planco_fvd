@@ -45,8 +45,6 @@ PlanCoFVDManager.editingTrackEnd = false
 
 -- User-controlled settings
 PlanCoFVDManager.enabled = false
-PlanCoFVDManager.pitchMode = Solver.AXIS_FORCE
-PlanCoFVDManager.yawMode = Solver.AXIS_FORCE
 PlanCoFVDManager.rollMode = Solver.ROLL_QUARTIC_WORLD
 PlanCoFVDManager.heartlineAuto = true
 PlanCoFVDManager.defaultHeartline = Heartlines.DEFAULT
@@ -517,17 +515,10 @@ local function applyRestoredPieceToEditValues(mgr, ev, piece)
     if mgr == nil or ev == nil or piece == nil then
         return
     end
+    -- Restore the exact roll mode of the deleted piece
     if piece.rollMode ~= nil then
         mgr.rollMode = piece.rollMode
         setDS("rollMode", mgr.rollMode)
-    end
-    if piece.pitchMode ~= nil then
-        mgr.pitchMode = piece.pitchMode
-        setDS("pitchMode", mgr.pitchMode)
-    end
-    if piece.yawMode ~= nil then
-        mgr.yawMode = piece.yawMode
-        setDS("yawMode", mgr.yawMode)
     end
 
     -- Center Slope & Curve at 0 so Pitch/Yaw always have full symmetric +/-9g / +/-4.5g travel
@@ -544,8 +535,6 @@ local function applyRestoredPieceToEditValues(mgr, ev, piece)
         slope = baseSlope,
         curve = baseCurve,
         bank = baseBank,
-        worldPitch = piece.startWorldPitch or 0.0,
-        worldYaw = piece.startWorldYaw or 0.0,
     }
     mgr.nodeBaseline = baseline
     mgr.restoredPiecePos = piece.startPos
@@ -555,8 +544,6 @@ local function applyRestoredPieceToEditValues(mgr, ev, piece)
         {
             endGn = piece.endGn,
             endGl = piece.endGl,
-            targetPitch = piece.targetPitch,
-            targetYaw = piece.targetYaw,
             rollValue = piece.rollValue,
             duration = piece.duration,
         },
@@ -566,9 +553,7 @@ local function applyRestoredPieceToEditValues(mgr, ev, piece)
             gN = piece.startGn,
             gL = piece.startGl,
             rollRate = piece.startRollRate,
-        },
-        piece.pitchMode,
-        piece.yawMode
+        }
     )
 
     pcall(function()
@@ -831,24 +816,6 @@ function PlanCoFVDManager:Activate()
             end
         end, nil)
 
-        self.overlayUI:AddListener_PitchModeChanged(function(modeStr)
-            if modeStr == Solver.AXIS_FORCE or modeStr == Solver.AXIS_ANGLE then
-                self.pitchMode = modeStr
-                setDS("pitchMode", self.pitchMode)
-                self.pendingRecenterAxes = true
-                self.pendingDirty = true
-            end
-        end, nil)
-
-        self.overlayUI:AddListener_YawModeChanged(function(modeStr)
-            if modeStr == Solver.AXIS_FORCE or modeStr == Solver.AXIS_ANGLE then
-                self.yawMode = modeStr
-                setDS("yawMode", self.yawMode)
-                self.pendingRecenterAxes = true
-                self.pendingDirty = true
-            end
-        end, nil)
-
         self.overlayUI:AddListener_HeartlineChanged(function(newVal)
             local n = global.tonumber(newVal)
             if n ~= nil then
@@ -921,8 +888,6 @@ function PlanCoFVDManager:SyncSettingsToUI()
     setDS("enabled", self.enabled)
     setDS("handlesActive", self.enabled and not self.elementSuspended and not self.isWaterSlide)
     setDS("elementSuspended", self.elementSuspended)
-    setDS("pitchMode", self.pitchMode)
-    setDS("yawMode", self.yawMode)
     setDS("rollMode", self.rollMode)
     setDS("heartlineAuto", self.heartlineAuto)
     setDS("heartline", self.heartline)
@@ -934,8 +899,6 @@ function PlanCoFVDManager:SyncSettingsToUI()
     setDS("endGn", 1.0)
     setDS("startGl", self.headState.gL)
     setDS("endGl", 0.0)
-    setDS("pitchDisplay", 0.0)
-    setDS("yawDisplay", 0.0)
     setDS("rollDisplay", 0.0)
     setDS("duration", 1.0)
     setDS("sectionLength", 0.0)
@@ -1486,9 +1449,6 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         startBank = b
     end
 
-    local startWorldPitch = Vec3.worldPitch(startF) or 0.0
-    local startWorldYaw = Vec3.worldYaw(startF) or 0.0
-
     -- Capture initial handle baseline whenever we move to a new build-head node
     -- and guarantee wide unclamped ranges on that node. If PC2 initialized Slope/Curve
     -- off-center (e.g. +31 deg from a steep previous piece), schedule a re-center to 0 deg
@@ -1504,8 +1464,6 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
                 slope = 0.0,
                 curve = 0.0,
                 bank = startBank,
-                worldPitch = startWorldPitch,
-                worldYaw = startWorldYaw,
             }
         else
             self.restoredPiecePos = nil
@@ -1516,16 +1474,11 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
                 slope = initSlope,
                 curve = initCurve,
                 bank = tData.nBank or startBank,
-                worldPitch = startWorldPitch,
-                worldYaw = startWorldYaw,
             }
             if self.pendingRestorePiece == nil and (math.abs(initSlope) > 0.05 or math.abs(initCurve) > 0.05) then
                 self.pendingRecenterAxes = true
             end
         end
-    else
-        self.nodeBaseline.worldPitch = startWorldPitch
-        self.nodeBaseline.worldYaw = startWorldYaw
     end
 
     local effectiveData = tData
@@ -1542,7 +1495,7 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         gN = startGn,
         gL = startGl,
         rollRate = startRollRate,
-    }, self.pitchMode, self.yawMode)
+    })
 
     local result = Solver.Integrate({
         startPos = startPos,
@@ -1556,10 +1509,6 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         endGn = mapped.endGn,
         startGl = startGl,
         endGl = mapped.endGl,
-        pitchMode = self.pitchMode,
-        targetPitch = mapped.targetPitch,
-        yawMode = self.yawMode,
-        targetYaw = mapped.targetYaw,
         duration = mapped.duration,
         rollMode = self.rollMode,
         rollValue = mapped.rollValue,
@@ -1652,11 +1601,6 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         end
     end
 
-    local displayPitchDeg = math.deg(result.endState.worldPitch or startWorldPitch)
-    if math.abs(displayPitchDeg) < 0.05 then displayPitchDeg = 0.0 end
-    local displayYawDeg = math.deg(result.endState.worldYaw or startWorldYaw)
-    if math.abs(displayYawDeg) < 0.05 then displayYawDeg = 0.0 end
-
     self.cachedPlan = {
         startPos = startPos,
         joinPoints = joinPoints,
@@ -1664,28 +1608,22 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         endState = result.endState,
         mapped = mapped,
         displayRollRad = displayRollRad,
-        pitchMode = self.pitchMode,
-        yawMode = self.yawMode,
         rollMode = self.rollMode,
         startGn = startGn,
         startGl = startGl,
         startRollRate = startRollRate,
-        startWorldPitch = startWorldPitch,
-        startWorldYaw = startWorldYaw,
         nextLiftTail = nextLiftTail,
     }
 
-    -- Push live telemetry to UI (avoid "-0.0°" display; show actual solved G-forces in Section Forces!)
+    -- Push live telemetry to UI (avoid "-0.0°" display)
     local displayRollDeg = math.deg(displayRollRad)
     if math.abs(displayRollDeg) < 0.05 then
         displayRollDeg = 0.0
     end
     setDS("startGn", startGn)
-    setDS("endGn", result.endState.gN)
+    setDS("endGn", mapped.endGn)
     setDS("startGl", startGl)
-    setDS("endGl", result.endState.gL)
-    setDS("pitchDisplay", displayPitchDeg)
-    setDS("yawDisplay", displayYawDeg)
+    setDS("endGl", mapped.endGl)
     setDS("rollDisplay", displayRollDeg)
     setDS("duration", mapped.duration)
     setDS("sectionLength", result.endState.totalLength)
@@ -1766,19 +1704,13 @@ function PlanCoFVDManager:OnSectionCommitted(plan)
         self.pieceGroups[#self.pieceGroups + 1] = {
             segments = plan.segmentDescs,
             duration = plan.mapped.duration,
-            endGn = es.gN,
-            endGl = es.gL,
-            targetPitch = plan.mapped.targetPitch,
-            targetYaw = plan.mapped.targetYaw,
-            pitchMode = plan.pitchMode or self.pitchMode,
-            yawMode = plan.yawMode or self.yawMode,
+            endGn = plan.mapped.endGn,
+            endGl = plan.mapped.endGl,
             rollMode = plan.rollMode or self.rollMode,
             rollValue = plan.mapped.rollValue,
             startGn = plan.startGn or 1.0,
             startGl = plan.startGl or 0.0,
             startRollRate = plan.startRollRate or 0.0,
-            startWorldPitch = plan.startWorldPitch or 0.0,
-            startWorldYaw = plan.startWorldYaw or 0.0,
             startPos = plan.startPos,
         }
         if #self.pieceGroups > 128 then
@@ -1986,42 +1918,18 @@ function PlanCoFVDManager:Advance(deltaTime)
             self.rollMode = piece.rollMode
             setDS("rollMode", self.rollMode)
         end
-        if piece.pitchMode ~= nil then
-            self.pitchMode = piece.pitchMode
-            setDS("pitchMode", self.pitchMode)
-        end
-        if piece.yawMode ~= nil then
-            self.yawMode = piece.yawMode
-            setDS("yawMode", self.yawMode)
-        end
         local baseBank = 0.0
         pcall(function()
             if ev.Bank and ev.Bank.GetValue then baseBank = ev.Bank:GetValue() end
         end)
-        local baseline = {
-            pos = piece.startPos,
-            slope = 0.0,
-            curve = 0.0,
-            bank = baseBank,
-            worldPitch = piece.startWorldPitch or 0.0,
-            worldYaw = piece.startWorldYaw or 0.0,
-        }
+        local baseline = { pos = piece.startPos, slope = 0.0, curve = 0.0, bank = baseBank }
         self.nodeBaseline = baseline
         self.restoredPiecePos = piece.startPos
         local handles = Gizmos.UnmapToHandleData(
-            {
-                endGn = piece.endGn,
-                endGl = piece.endGl,
-                targetPitch = piece.targetPitch,
-                targetYaw = piece.targetYaw,
-                rollValue = piece.rollValue,
-                duration = piece.duration,
-            },
+            { endGn = piece.endGn, endGl = piece.endGl, rollValue = piece.rollValue, duration = piece.duration },
             baseline,
             piece.rollMode,
-            { gN = piece.startGn, gL = piece.startGl, rollRate = piece.startRollRate },
-            piece.pitchMode,
-            piece.yawMode
+            { gN = piece.startGn, gL = piece.startGl, rollRate = piece.startRollRate }
         )
         pcall(function()
             if ev.sElementName ~= nil then ev:SetTrackParamsRangesForElement(ev.sElementName) end
