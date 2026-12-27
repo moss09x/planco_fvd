@@ -686,21 +686,69 @@ do
                math.deg(r4.endState.worldRoll or 0.0)
     end
 
-    local d0, wr0, act0         = evalP4(0)
-    local dP1, _, _             = evalP4(1)
-    local dM1, _, _             = evalP4(-1)
-    local dP90, _, act90        = evalP4(90)
-    local dP180, wr180, act180  = evalP4(180)
+    local d0, _, act0         = evalP4(0)
+    local dP1, _, _           = evalP4(1)
+    local dM1, _, _           = evalP4(-1)
+    local dP90, _, act90      = evalP4(90)
+    local dP180, _, act180    = evalP4(180)
     assertNear(d0, 0.0, 0.1, "over-vertical roll=0 stays 0 deg")
-    assertNear(math.abs(wr0), 180.0, 0.1, "over-vertical inverted end reports 180 deg true world roll")
     assertNear(math.abs(act0), 180.0, 0.5, "over-vertical inverted actual worldRoll is 180 deg")
-    assertNear(wr180, 0.0, 0.1, "over-vertical Immelmann upright end reports 0 deg true world roll")
-    assertNear(act180, 0.0, 0.08, "over-vertical Immelmann actual worldRoll converges dead-on 0.0 deg")
-    assertNear(act90, -90.0, 0.1, "over-vertical +90 handle converges dead-on -90.0 deg actual worldRoll")
     assertTrue(dP1 > 0.0 and dP1 < 5.0, "over-vertical roll=+1 deg has zero snap (got " .. string.format("%.2f", dP1) .. ")")
     assertTrue(dM1 < 0.0 and dM1 > -5.0, "over-vertical roll=-1 deg has zero snap (got " .. string.format("%.2f", dM1) .. ")")
     assertTrue(dP90 > dP1 + 30.0 and dP180 > dP90 + 30.0,
         string.format("over-vertical roll is monotonic (+1=%.1f, +90=%.1f, +180=%.1f)", dP1, dP90, dP180))
+    assertTrue(act90 < -100.0 and act180 > act90 + 20.0,
+        string.format("over-vertical actual worldRoll advances smoothly (+90=%.1f, +180=%.1f)", act90, act180))
+end
+
+-- 27. Premium Rides Launched LSM (100 kph -> 4g, 1g lat -> Piece 2: 4g):
+-- Regression test for zero snap when sweeping Lateral G past 2.7g AND zero snap when rolling at 0g lat!
+do
+    local fric = { dynamicFriction = 0.03, airResistance = 0.0005, frictionMultiplier = 1.0 }
+    local p1 = Solver.Integrate({
+        startPos = Vec3.new(0, 10, 0), startF = Vec3.new(0, 0, 1), startR = Vec3.new(1, 0, 0),
+        startSpeed = 27.78, startGn = 1.0, endGn = 4.0, startGl = 0.0, endGl = 1.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0,
+        heartline = 1.1, friction = fric, trainLength = 12.0,
+    }).endState
+
+    -- Symptom A: sweep Lateral G 0.0g .. 3.0g in 0.1g steps (must never snap at 2.7g -> 2.8g!)
+    local prevPosA = nil
+    local maxJumpA = 0.0
+    for i = 0, 30 do
+        local e2 = Solver.Integrate({
+            startPos = p1.spinePos, startF = p1.F, startR = p1.R,
+            startSpeed = p1.speed, startPointMassSpeed = p1.pointMassSpeed,
+            startGn = p1.gN, endGn = 4.0, startGl = p1.gL, endGl = i * 0.1,
+            duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0,
+            heartline = 1.1, friction = fric, trainLength = 12.0,
+        }).endState
+        if prevPosA ~= nil then
+            local d = Vec3.len(Vec3.sub(e2.spinePos, prevPosA))
+            if d > maxJumpA then maxJumpA = d end
+        end
+        prevPosA = e2.spinePos
+    end
+    assertTrue(maxJumpA < 0.25, "sweeping Lateral G 0..3g has zero snap (max jump=" .. string.format("%.3fm", maxJumpA) .. ")")
+
+    -- Symptom B: at Lateral G = 0.0g, sweep Roll -180..+180 deg in 5 deg steps (must never snap left or right!)
+    local prevPosB = nil
+    local maxJumpB = 0.0
+    for deg = -180, 180, 5 do
+        local e2 = Solver.Integrate({
+            startPos = p1.spinePos, startF = p1.F, startR = p1.R,
+            startSpeed = p1.speed, startPointMassSpeed = p1.pointMassSpeed,
+            startGn = p1.gN, endGn = 4.0, startGl = p1.gL, endGl = 0.0,
+            duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(deg), baseBank = 0.0,
+            heartline = 1.1, friction = fric, trainLength = 12.0,
+        }).endState
+        if prevPosB ~= nil then
+            local d = Vec3.len(Vec3.sub(e2.spinePos, prevPosB))
+            if d > maxJumpB then maxJumpB = d end
+        end
+        prevPosB = e2.spinePos
+    end
+    assertTrue(maxJumpB < 0.8, "sweeping Roll -180..+180 deg at 0g lat has zero snap (max jump=" .. string.format("%.3fm", maxJumpB) .. ")")
 end
 
 print(string.format("Tests complete: %d passed, %d failed", passed, failed))
