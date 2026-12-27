@@ -1615,12 +1615,16 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         nextLiftTail = nextLiftTail,
     }
 
-    -- Push live telemetry to UI
+    -- Push live telemetry to UI (avoid "-0.0°" display)
+    local displayRollDeg = math.deg(displayRollRad)
+    if math.abs(displayRollDeg) < 0.05 then
+        displayRollDeg = 0.0
+    end
     setDS("startGn", startGn)
     setDS("endGn", mapped.endGn)
     setDS("startGl", startGl)
     setDS("endGl", mapped.endGl)
-    setDS("rollDisplay", math.deg(displayRollRad))
+    setDS("rollDisplay", displayRollDeg)
     setDS("duration", mapped.duration)
     setDS("sectionLength", result.endState.totalLength)
     setDS("entrySpeed", startSpeed)

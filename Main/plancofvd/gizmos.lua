@@ -54,9 +54,10 @@ function Gizmos.MapHandleData(tData, baseline, rollMode, startState)
 
     local rollValue = 0.0
     if rollMode == Solver.ROLL_QUARTIC_WORLD then
-        -- Preserve raw signed handle angle so -180 rolls left to inverted, +180 rolls right to inverted,
-        -- and +/-360 performs a full directional barrel roll landing dead-on world upright.
-        rollValue = bankRad
+        -- Round to whole degrees so inherited fractional bank offsets (e.g. 0.4 deg from a
+        -- previous piece) never prevent snapping cleanly to exact 0, +/-90, or +/-180 deg!
+        local snappedDeg = math.floor(math.deg(bankRad) + 0.5)
+        rollValue = math.rad(snappedDeg)
     elseif rollMode == Solver.ROLL_CUBIC_RATE then
         -- Continuous deg/s: holds startRollRate when untouched, changes 1:1 with roll handle drag
         rollValue = sRollRate + deltaBankRad
