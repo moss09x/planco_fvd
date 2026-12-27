@@ -1593,8 +1593,12 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
     end
 
     local displayRollRad = mapped.rollValue
-    if self.rollMode == Solver.ROLL_QUARTIC_WORLD and result.endState.targetWorldRoll ~= nil then
-        displayRollRad = result.endState.targetWorldRoll
+    if self.rollMode == Solver.ROLL_QUARTIC_WORLD then
+        if result.endState.worldRoll ~= nil then
+            displayRollRad = result.endState.worldRoll
+        elseif result.endState.targetWorldRoll ~= nil then
+            displayRollRad = result.endState.targetWorldRoll
+        end
     end
 
     self.cachedPlan = {

@@ -366,7 +366,7 @@ function Solver.Integrate(params)
                 local x = x0
                 local bestX = x0
                 local bestAbsErr = 1e9
-                local maxCorrection = poleFlipped and math.rad(65.0) or math.rad(110.0)
+                local maxCorrection = math.rad(145.0)
 
                 for _ = 1, 16 do
                     local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, coarseDt, false)

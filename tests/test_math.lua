@@ -681,17 +681,22 @@ do
             startSpeed = e3.speed, startGn = 4.0, endGn = 0.0, startGl = 0.0, endGl = 0.0,
             duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(deg), baseBank = 0.0, heartline = 1.1,
         })
-        return math.deg(r4.endState.solvedRollDelta or 0.0), math.deg(r4.endState.targetWorldRoll or 0.0)
+        return math.deg(r4.endState.solvedRollDelta or 0.0),
+               math.deg(r4.endState.targetWorldRoll or 0.0),
+               math.deg(r4.endState.worldRoll or 0.0)
     end
 
-    local d0, wr0       = evalP4(0)
-    local dP1, _        = evalP4(1)
-    local dM1, _        = evalP4(-1)
-    local dP90, _       = evalP4(90)
-    local dP180, wr180  = evalP4(180)
+    local d0, wr0, act0         = evalP4(0)
+    local dP1, _, _             = evalP4(1)
+    local dM1, _, _             = evalP4(-1)
+    local dP90, _, act90        = evalP4(90)
+    local dP180, wr180, act180  = evalP4(180)
     assertNear(d0, 0.0, 0.1, "over-vertical roll=0 stays 0 deg")
     assertNear(math.abs(wr0), 180.0, 0.1, "over-vertical inverted end reports 180 deg true world roll")
+    assertNear(math.abs(act0), 180.0, 0.5, "over-vertical inverted actual worldRoll is 180 deg")
     assertNear(wr180, 0.0, 0.1, "over-vertical Immelmann upright end reports 0 deg true world roll")
+    assertNear(act180, 0.0, 1.0, "over-vertical Immelmann actual worldRoll converges to 0 deg (not 53 deg!)")
+    assertNear(act90, -90.0, 1.0, "over-vertical +90 handle converges to -90 deg actual worldRoll")
     assertTrue(dP1 > 0.0 and dP1 < 5.0, "over-vertical roll=+1 deg has zero snap (got " .. string.format("%.2f", dP1) .. ")")
     assertTrue(dM1 < 0.0 and dM1 > -5.0, "over-vertical roll=-1 deg has zero snap (got " .. string.format("%.2f", dM1) .. ")")
     assertTrue(dP90 > dP1 + 30.0 and dP180 > dP90 + 30.0,
