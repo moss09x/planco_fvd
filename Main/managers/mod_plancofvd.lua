@@ -74,6 +74,8 @@ PlanCoFVDManager.trainLength = 0.0
 PlanCoFVDManager.currentTrackHolder = nil
 PlanCoFVDManager.isWaterSlide = false
 PlanCoFVDManager.elementSuspended = false
+PlanCoFVDManager.lastCheckedElemName = nil
+PlanCoFVDManager.lastElemAllowed = true
 PlanCoFVDManager.telemetry = nil
 PlanCoFVDManager.pendingResetPeaks = false
 PlanCoFVDManager.inRideCam = false
@@ -82,6 +84,7 @@ PlanCoFVDManager.rideCamEntityID = nil
 -- Per-ride heartline telemetry injected into PC2's native Test Results menu (UpdateTestingStats)
 PlanCoFVDManager.rideTelemetryByID = {}
 PlanCoFVDManager.activeTestRideID = nil
+PlanCoFVDManager.activeTestRideTTL = 0.0
 PlanCoFVDManager.activeTestRideHeartline = nil
 -- Captures PC2's initial (nSlope, nCurve, nBank) when landing on a new build-head node
 -- so inherited curve/pitch from a banked turn never leaks into lateral/vertical G.
@@ -230,25 +233,41 @@ local function isElementAllowedForPlanCoFVD(mgr, elemNameOverride)
         return true
     end
 
+    -- Return cached result when element name hasn't changed (avoids calling C++ track APIs at 60Hz)
+    if elemNameOverride == nil and mgr.lastCheckedElemName == elemName then
+        return mgr.lastElemAllowed
+    end
+
+    local allowed = true
     -- Check PC2's own station / flexible element APIs when trackHolder is available
     if mgr.currentTrackHolder ~= nil and api ~= nil and api.track ~= nil then
         local okSt, isSt = pcall(api.track.IsStationElement, mgr.currentTrackHolder, elemName)
         if okSt and isSt then
-            return false
+            allowed = false
         end
-        local okFlex, isFlex = pcall(api.track.IsFlexibleElement, mgr.currentTrackHolder, elemName)
-        if okFlex and isFlex == false then
-            return false
+        if allowed then
+            local okFlex, isFlex = pcall(api.track.IsFlexibleElement, mgr.currentTrackHolder, elemName)
+            if okFlex and isFlex == false then
+                allowed = false
+            end
         end
     end
 
-    local lower = string.lower(elemName)
-    for i = 1, #NON_STANDARD_ELEMENT_PATTERNS do
-        if string.find(lower, NON_STANDARD_ELEMENT_PATTERNS[i], 1, true) then
-            return false
+    if allowed then
+        local lower = string.lower(elemName)
+        for i = 1, #NON_STANDARD_ELEMENT_PATTERNS do
+            if string.find(lower, NON_STANDARD_ELEMENT_PATTERNS[i], 1, true) then
+                allowed = false
+                break
+            end
         end
     end
-    return true
+
+    if elemNameOverride == nil then
+        mgr.lastCheckedElemName = elemName
+        mgr.lastElemAllowed = allowed
+    end
+    return allowed
 end
 
 local function isActivelyAdding(mgr, elemNameOverride)
@@ -1066,6 +1085,8 @@ function PlanCoFVDManager:OnEnterTrackEdit(trackEditMode)
     self.currentTrackHolder = nil
     self.isWaterSlide = false
     self.elementSuspended = false
+    self.lastCheckedElemName = nil
+    self.lastElemAllowed = true
 
     -- Always start PlanCoFVD OFF when entering Track Edit Mode (e.g. creating a new coaster)
     self.enabled = false
@@ -1213,10 +1234,11 @@ function PlanCoFVDManager:InjectHeartlineIntoNativeTestUI(rideEntityID, tRideDat
     end
     local entry = self:GetOrCreateRideTelemetry(rideEntityID)
     self.activeTestRideID = rideEntityID
+    self.activeTestRideTTL = 0.5
     self.activeTestRideHeartline = entry.heartline
 
     local tel = entry.telemetry
-    if tel == nil or not tel.active and tel.sampleCount < 3 then
+    if tel == nil or (not tel.active and tel.sampleCount < 3) then
         return
     end
 
@@ -1224,29 +1246,23 @@ function PlanCoFVDManager:InjectHeartlineIntoNativeTestUI(rideEntityID, tRideDat
         if parentCtx == nil or tValues == nil then
             return
         end
-        -- Case 1: parentCtx is a C++ DataStore context handle
-        local okSub, subCtx = pcall(api.ui2.GetDataStoreContext, parentCtx, subName)
-        if okSub and subCtx ~= nil then
-            for k, v in pairs(tValues) do
-                api.ui2.SetDataStoreElement(subCtx, k, v)
-            end
-            return
-        end
-        -- Case 2: parentCtx is a path table (e.g. { "trackedRides", "ride_123" })
-        local okDH, DatastoreHelper = pcall(require, "Components.UI.DataStore.DatastoreHelper")
-        if okDH and DatastoreHelper then
-            if type(parentCtx) == "table" and DatastoreHelper.SetDataStoreTable then
+        -- Check Lua path table FIRST (never pass a Lua table to api.ui2.GetDataStoreContext!)
+        if type(parentCtx) == "table" then
+            local okDH, DatastoreHelper = pcall(require, "Components.UI.DataStore.DatastoreHelper")
+            if okDH and DatastoreHelper and DatastoreHelper.SetDataStoreTable then
                 local path = {}
                 for i = 1, #parentCtx do
                     path[i] = parentCtx[i]
                 end
                 path[#path + 1] = subName
                 pcall(DatastoreHelper.SetDataStoreTable, tValues, path)
-                return
             end
-            if DatastoreHelper.SetDataStoreRecursive then
-                pcall(DatastoreHelper.SetDataStoreRecursive, { [subName] = tValues }, parentCtx)
-            end
+            return
+        end
+        -- Fallback for C++ DataStore context userdata
+        local okDH, DatastoreHelper = pcall(require, "Components.UI.DataStore.DatastoreHelper")
+        if okDH and DatastoreHelper and DatastoreHelper.SetDataStoreRecursive then
+            pcall(DatastoreHelper.SetDataStoreRecursive, { [subName] = tValues }, parentCtx)
         end
     end
 
@@ -1738,70 +1754,43 @@ function PlanCoFVDManager:Advance(deltaTime)
         end
     end
 
-    -- Step native Test UI per-ride heartline telemetry at full frame rate
+    -- Step native Test UI per-ride heartline telemetry ONLY while UpdateTestingStats is actively ticking
+    -- (TTL auto-clears activeTestRideID so we never poll a deleted/freed ride entity ID!)
     if self.activeTestRideID ~= nil then
-        local entry = self.rideTelemetryByID[tostring(self.activeTestRideID)]
-        if entry ~= nil and entry.telemetry ~= nil then
-            local hl = entry.heartline
-            if self.currentTrackKey == tostring(self.activeTestRideID) then
-                hl = self.heartline
-            end
-            local okLive = entry.telemetry:PollPC2Train(self.activeTestRideID, hl, dtSim)
-            if okLive then
-                local moving = math.abs(entry.telemetry.speed) > 1.5
-                if moving and not entry.wasMoving and entry.stoppedTime > 1.5 then
-                    -- Fresh dispatch out of station: reset peaks for the new test run!
-                    entry.telemetry:ResetPeaks()
+        self.activeTestRideTTL = self.activeTestRideTTL - dtSim
+        if self.activeTestRideTTL <= 0.0 then
+            self.activeTestRideID = nil
+            self.activeTestRideTTL = 0.0
+        else
+            local entry = self.rideTelemetryByID[tostring(self.activeTestRideID)]
+            if entry ~= nil and entry.telemetry ~= nil then
+                local hl = entry.heartline
+                if self.currentTrackKey == tostring(self.activeTestRideID) then
+                    hl = self.heartline
                 end
-                if moving then
-                    entry.wasMoving = true
-                    entry.stoppedTime = 0.0
+                local okLive = entry.telemetry:PollPC2Train(self.activeTestRideID, hl, dtSim)
+                if okLive then
+                    if entry.telemetry.measuredTrainLength ~= nil and entry.telemetry.measuredTrainLength >= 0.5
+                        and self.currentTrackKey == tostring(self.activeTestRideID)
+                    then
+                        self.trainLength = entry.telemetry.measuredTrainLength
+                    end
+                    local moving = math.abs(entry.telemetry.speed) > 1.5
+                    if moving and not entry.wasMoving and entry.stoppedTime > 1.5 then
+                        entry.telemetry:ResetPeaks()
+                    end
+                    if moving then
+                        entry.wasMoving = true
+                        entry.stoppedTime = 0.0
+                    else
+                        entry.wasMoving = false
+                        entry.stoppedTime = entry.stoppedTime + dtSim
+                    end
                 else
                     entry.wasMoving = false
                     entry.stoppedTime = entry.stoppedTime + dtSim
                 end
-            else
-                entry.wasMoving = false
-                entry.stoppedTime = entry.stoppedTime + dtSim
             end
-        end
-    end
-
-    -- Poll live test train heartline telemetry both in Ride Camera (On-Ride POV) AND Track Edit Mode
-    if self.telemetry ~= nil and (self.inRideCam or self.trackEditMode ~= nil) then
-        local trackEntity = nil
-        local preferredTrainID = nil
-        if self.inRideCam and self.rideCamHelper ~= nil then
-            trackEntity = self.rideCamHelper.rideEntityID or self.rideCamEntityID
-            local okTr, trID = pcall(function()
-                if self.rideCamHelper.GetTrainEntityID then
-                    return self.rideCamHelper:GetTrainEntityID()
-                end
-                return self.rideCamHelper.nTrainEntityID
-            end)
-            if okTr and trID ~= nil then
-                preferredTrainID = trID
-            end
-        elseif self.trackEditMode ~= nil and self.trackEditMode.tActiveData ~= nil then
-            local okTE, te = pcall(function() return self.trackEditMode.tActiveData:GetTrackEntity() end)
-            if okTE then
-                trackEntity = te
-            end
-        end
-
-        local isLive = self.telemetry:PollPC2Train(trackEntity, self.heartline, dtSim, preferredTrainID)
-        setDS("liveActive", isLive)
-        if isLive then
-            if self.telemetry.measuredTrainLength ~= nil and self.telemetry.measuredTrainLength >= 0.5 then
-                self.trainLength = self.telemetry.measuredTrainLength
-            end
-            setDS("liveVertG", self.telemetry.vertG)
-            setDS("liveLatG", self.telemetry.latG)
-            setDS("liveSpeed", self.telemetry.speed)
-            setDS("liveMaxVertG", self.telemetry.maxVertG)
-            setDS("liveMinVertG", self.telemetry.minVertG)
-            setDS("liveMaxLatG", self.telemetry.maxLatG)
-            setDS("liveMaxSpeed", self.telemetry.maxSpeed)
         end
     end
 
