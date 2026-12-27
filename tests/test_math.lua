@@ -659,6 +659,43 @@ do
     assertNear(vBlockSlow, 5.0, 0.3, "block brake drive tyres hold slow train at 5.0 m/s")
 end
 
+-- 26. Outamax Raid over-vertical sequence: smooth monotonic Quartic roll across 0 -> +/-1 -> +/-90 -> +/-180
+-- (no 90-degree snap at +/-1 deg and no direction reversal!)
+do
+    local r2 = Solver.Integrate({
+        startPos = Vec3.new(0, 10, 0), startF = Vec3.new(0, 0, 1), startR = Vec3.new(1, 0, 0),
+        startSpeed = 27.8, startGn = 1.0, endGn = 4.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    })
+    local e2 = r2.endState
+    local r3 = Solver.Integrate({
+        startPos = e2.spinePos, startF = e2.F, startR = e2.R,
+        startSpeed = e2.speed, startGn = 4.0, endGn = 4.0, startGl = 0.0, endGl = 0.0,
+        duration = 0.3, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    })
+    local e3 = r3.endState
+
+    local function evalP4(deg)
+        local r4 = Solver.Integrate({
+            startPos = e3.spinePos, startF = e3.F, startR = e3.R,
+            startSpeed = e3.speed, startGn = 4.0, endGn = 0.0, startGl = 0.0, endGl = 0.0,
+            duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(deg), baseBank = 0.0, heartline = 1.1,
+        })
+        return math.deg(r4.endState.solvedRollDelta or 0.0)
+    end
+
+    local d0   = evalP4(0)
+    local dP1  = evalP4(1)
+    local dM1  = evalP4(-1)
+    local dP90 = evalP4(90)
+    local dP180 = evalP4(180)
+    assertNear(d0, 0.0, 0.1, "over-vertical roll=0 stays 0 deg")
+    assertTrue(dP1 > 0.0 and dP1 < 5.0, "over-vertical roll=+1 deg has zero snap (got " .. string.format("%.2f", dP1) .. ")")
+    assertTrue(dM1 < 0.0 and dM1 > -5.0, "over-vertical roll=-1 deg has zero snap (got " .. string.format("%.2f", dM1) .. ")")
+    assertTrue(dP90 > dP1 + 30.0 and dP180 > dP90 + 30.0,
+        string.format("over-vertical roll is monotonic (+1=%.1f, +90=%.1f, +180=%.1f)", dP1, dP90, dP180))
+end
+
 print(string.format("Tests complete: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)

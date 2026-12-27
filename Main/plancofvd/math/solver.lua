@@ -330,12 +330,14 @@ function Solver.Integrate(params)
             end
             local x0 = rollValue - startWorldRoll
 
-            -- Check if the track is already at the target world roll (x0 ~ 0) with zero incoming roll rate
-            -- and passes over vertical (e.g. a straight vertical loop). Passing through the vertical pole flips
-            -- worldRoll by 180 deg purely due to gimbal coordinates; do NOT trigger a surprise 180/360 barrel roll!
+            -- Detect if the zero-roll baseline crosses over the vertical pole (e.g. top of a vertical
+            -- loop / Immelmann). Crossing vertical flips worldRoll by 180 deg purely due to gimbal
+            -- coordinates; shifting targetWorldRoll by that 180-deg pole flip keeps roll 100% smooth
+            -- and monotonic across 0 -> +/-1 -> +/-90 -> +/-180 (zero snap at +/-1 deg and no reversal!).
             local coarseDt = math.max(dt * 2.0, 0.02)
-            local skipSolve = false
-            if math.abs(x0) < math.rad(1.0) and math.abs(params.startRollRate or 0.0) < math.rad(1.0) then
+            local targetWR = rollValue
+            local poleFlipped = false
+            do
                 local zeroEnd, zeroSamples = runPass(params, Solver.ROLL_QUARTIC_DELTA, 0.0, coarseDt, true)
                 local maxAbsFy = 0.0
                 for i = 1, #zeroSamples do
@@ -345,21 +347,24 @@ function Solver.Integrate(params)
                     end
                 end
                 local endWR0 = Vec3.worldRoll(zeroEnd.F, zeroEnd.R, zeroEnd.U)
-                if maxAbsFy > 0.94 or endWR0 == nil or math.abs(Easing.wrapAngle(rollValue - endWR0)) > math.rad(120.0) then
-                    skipSolve = true
-                    effectiveRollParam = 0.0
+                if maxAbsFy > 0.94 and (endWR0 == nil or math.abs(Easing.wrapAngle(startWorldRoll - endWR0)) > math.rad(110.0)) then
+                    poleFlipped = true
+                    targetWR = rollValue + math.pi
                 end
             end
 
-            if not skipSolve then
-                -- Fast coarse secant / fixed-point solve, bounded around x0 so it can never
-                -- spiral into an unintended 360-degree barrel roll near vertical singularities,
-                -- while tracking the best solution found across iterations.
+            -- Fast coarse secant / fixed-point solve, bounded around x0 so it can never
+            -- spiral into an unintended 360-degree barrel roll near vertical singularities,
+            -- while tracking the best solution found across iterations.
+            local skipSolve = poleFlipped and math.abs(x0) < math.rad(0.5) and math.abs(params.startRollRate or 0.0) < math.rad(1.0)
+            if skipSolve then
+                effectiveRollParam = 0.0
+            else
                 local prevX, prevErr = nil, nil
                 local x = x0
                 local bestX = x0
                 local bestAbsErr = 1e9
-                local maxCorrection = math.rad(110.0)
+                local maxCorrection = poleFlipped and math.rad(65.0) or math.rad(110.0)
 
                 for _ = 1, 16 do
                     local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, coarseDt, false)
@@ -373,7 +378,7 @@ function Solver.Integrate(params)
                     if endWR == nil then
                         break
                     end
-                    local err = Easing.wrapAngle(rollValue - endWR)
+                    local err = Easing.wrapAngle(targetWR - endWR)
                     local absErr = math.abs(err)
                     if absErr < bestAbsErr then
                         bestAbsErr = absErr
