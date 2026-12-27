@@ -239,8 +239,22 @@ local function stepPoint(state, gN, gL, rollRate, heartline, friction, trainLeng
     }
 end
 
---- Runs a single forward integration pass with explicit endGn, endGl, rollMode, and rollParam.
-local function runPass(params, rollMode, rollParam, dt, collectSamples, overrideEndGn, overrideEndGl)
+--- Evaluates a force curve over u in [0, 1].
+--- In Force mode (bellAmp == 0): standard cubic ease from gStart -> gEnd.
+--- In Angle mode (bellAmp ~= 0): cubic ease from gStart -> gEq (straight-line equilibrium at target angle)
+--- plus a smooth zero-endpoint quartic bell (bellAmp * 30 u^2 (1-u)^2), so the section smoothly catches
+--- any incoming G-force, hits the exact target angle, AND exits cleanly at equilibrium (ZERO sine-wave oscillation!).
+local function evalForceCurve(u, gStart, gEnd, bellAmp)
+    local base = Easing.cubic(u, gStart, gEnd)
+    if bellAmp == nil or bellAmp == 0.0 then
+        return base
+    end
+    return base + bellAmp * Easing.quarticBell(u)
+end
+
+--- Runs a single forward integration pass with explicit endGn, endGl, optional bell amplitudes,
+--- and rollMode/rollParam.
+local function runPass(params, rollMode, rollParam, dt, collectSamples, overrideEndGn, overrideEndGl, gnBell, glBell)
     local duration = math.max(params.duration or 1.0, 0.05)
     local heartline = params.heartline or 0.0
     local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
@@ -285,8 +299,8 @@ local function runPass(params, rollMode, rollParam, dt, collectSamples, override
     for i = 1, numSteps do
         -- Midpoint evaluation of eased curves for second-order accuracy
         local uMid = (i - 0.5) / numSteps
-        local gN = Easing.cubic(uMid, startGn, endGn)
-        local gL = Easing.cubic(uMid, startGl, endGl)
+        local gN = evalForceCurve(uMid, startGn, endGn, gnBell)
+        local gL = evalForceCurve(uMid, startGl, endGl, glBell)
         local rollRate = evalRollRate(uMid, duration, rollMode, rollParam, startRollRate)
 
         state = stepPoint(state, gN, gL, rollRate, heartline, friction, trainLength, liftTail, stepDt)
@@ -403,17 +417,34 @@ function Solver.Integrate(params)
     local effectiveRollParam = rollValue
     local solvedEndGn = params.endGn or 1.0
     local solvedEndGl = params.endGl or 0.0
+    local gnBell = 0.0
+    local glBell = 0.0
     local displayTargetWR = nil
 
     local solvePitch = (pitchMode == Solver.AXIS_ANGLE and params.targetPitch ~= nil)
     local solveYaw = (yawMode == Solver.AXIS_ANGLE and params.targetYaw ~= nil)
     local solveRoll = (rollMode == Solver.ROLL_QUARTIC_WORLD)
 
+    -- In Angle modes, end cleanly at straight-line gravity equilibrium (zero curvature at exit!)
+    -- and solve for a smooth zero-endpoint quartic bell amplitude (gnBell / glBell).
+    -- This guarantees seamless continuity from ANY incoming force AND eliminates sine-wave oscillation!
+    local gnBellLo, gnBellHi = -4.0, 4.0
+    local glBellLo, glBellHi = -2.5, 2.5
     if solvePitch then
-        solvedEndGn = 1.0
+        local endRollEst = (rollMode == Solver.ROLL_QUARTIC_WORLD) and rollValue or 0.0
+        solvedEndGn = math.cos(params.targetPitch) * math.cos(endRollEst)
+        local midBaseGn = 0.5 * ((params.startGn or 1.0) + solvedEndGn)
+        -- Peak of quarticBell(0.5) is 1.875, so keep peak midBaseGn + 1.875*bell within [MIN_VERT_G, MAX_VERT_G]
+        gnBellLo = (Solver.MIN_VERT_G - midBaseGn) / 1.875
+        gnBellHi = (Solver.MAX_VERT_G - midBaseGn) / 1.875
+        if gnBellLo > gnBellHi then gnBellLo, gnBellHi = -2.0, 2.0 end
     end
     if solveYaw then
         solvedEndGl = 0.0
+        local midBaseGl = 0.5 * (params.startGl or 0.0)
+        glBellLo = (Solver.MIN_LAT_G - midBaseGl) / 1.875
+        glBellHi = (Solver.MAX_LAT_G - midBaseGl) / 1.875
+        if glBellLo > glBellHi then glBellLo, glBellHi = -1.5, 1.5 end
     end
 
     -- Prepare World Roll initial branch & vertical-pole detection
@@ -436,7 +467,7 @@ function Solver.Integrate(params)
             local targetWR = rollValue
             local poleFlipped = false
             -- Only run vertical-pole flip check when pitch isn't explicitly constrained away from vertical
-            local zeroEnd, zeroSamples = runPass(params, Solver.ROLL_QUARTIC_DELTA, 0.0, coarseDt, true, solvedEndGn, solvedEndGl)
+            local zeroEnd, zeroSamples = runPass(params, Solver.ROLL_QUARTIC_DELTA, 0.0, coarseDt, true, solvedEndGn, solvedEndGl, gnBell, glBell)
             local maxAbsFy = 0.0
             for i = 1, #zeroSamples do
                 local afy = math.abs(zeroSamples[i].F.y)
@@ -474,7 +505,7 @@ function Solver.Integrate(params)
         if polishOnly then
             local bestX = effectiveRollParam
             for _ = 1, maxIter do
-                local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, bestX, stepDt, false, solvedEndGn, solvedEndGl)
+                local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, bestX, stepDt, false, solvedEndGn, solvedEndGl, gnBell, glBell)
                 local endAbsFy = math.abs(endSt.F.y)
                 if endAbsFy > 0.97 then break end
                 local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
@@ -494,7 +525,7 @@ function Solver.Integrate(params)
         local bestAbsErr = 1e9
 
         for _ = 1, maxIter do
-            local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, stepDt, false, solvedEndGn, solvedEndGl)
+            local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, x, stepDt, false, solvedEndGn, solvedEndGl, gnBell, glBell)
             local endAbsFy = math.abs(endSt.F.y)
             if endAbsFy > 0.96 then break end
             local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
@@ -533,20 +564,20 @@ function Solver.Integrate(params)
         if not solvePitch then return end
         local targetP = params.targetPitch
         local startF0 = Vec3.normalize(params.startF)
-        solvedEndGn = solveScalar1D(
-            function(candGn, isSeeding)
-                local endSt = runPass(params, effectiveRollMode, effectiveRollParam, stepDt, false, candGn, solvedEndGl)
+        gnBell = solveScalar1D(
+            function(candBell, isSeeding)
+                local endSt = runPass(params, effectiveRollMode, effectiveRollParam, stepDt, false, solvedEndGn, solvedEndGl, candBell, glBell)
                 -- During grid seeding, avoid picking an over-the-top backward loop branch when leveling out
                 if isSeeding and Vec3.dot(endSt.F, startF0) < -0.2 then
                     return nil
                 end
                 return targetP - Vec3.worldPitch(endSt.F)
             end,
-            solvedEndGn,
-            Solver.MIN_VERT_G,
-            Solver.MAX_VERT_G,
-            0.25,
-            2.5,
+            gnBell,
+            gnBellLo,
+            gnBellHi,
+            0.15,
+            2.0,
             maxIter,
             doSeed
         )
@@ -555,18 +586,18 @@ function Solver.Integrate(params)
     local function runYawSolve(stepDt, maxIter, doSeed)
         if not solveYaw then return end
         local targetY = params.targetYaw
-        solvedEndGl = solveScalar1D(
-            function(candGl)
-                local endSt = runPass(params, effectiveRollMode, effectiveRollParam, stepDt, false, solvedEndGn, candGl)
+        glBell = solveScalar1D(
+            function(candBell)
+                local endSt = runPass(params, effectiveRollMode, effectiveRollParam, stepDt, false, solvedEndGn, solvedEndGl, gnBell, candBell)
                 local endY = Vec3.worldYaw(endSt.F)
                 if endY == nil then return nil end
                 return Easing.wrapAngle(targetY - endY)
             end,
-            solvedEndGl,
-            Solver.MIN_LAT_G,
-            Solver.MAX_LAT_G,
-            0.2,
-            1.5,
+            glBell,
+            glBellLo,
+            glBellHi,
+            0.12,
+            1.2,
             maxIter,
             doSeed
         )
@@ -586,8 +617,8 @@ function Solver.Integrate(params)
     -- Coupled Newton polish when 2 or 3 axes are constrained simultaneously (quadratic convergence to <0.005 deg!)
     local activeCount = (solvePitch and 1 or 0) + (solveYaw and 1 or 0) + (solveRoll and 1 or 0)
     if activeCount >= 2 then
-        local function evalResidual(gn, gl, rp, stepDt)
-            local st = runPass(params, effectiveRollMode, rp, stepDt, false, gn, gl)
+        local function evalResidual(gb, lb, rp, stepDt)
+            local st = runPass(params, effectiveRollMode, rp, stepDt, false, solvedEndGn, solvedEndGl, gb, lb)
             local res = {}
             if solvePitch then
                 res[#res + 1] = params.targetPitch - Vec3.worldPitch(st.F)
@@ -638,7 +669,7 @@ function Solver.Integrate(params)
         end
 
         for _ = 1, 4 do
-            local r0 = evalResidual(solvedEndGn, solvedEndGl, effectiveRollParam, dt)
+            local r0 = evalResidual(gnBell, glBell, effectiveRollParam, dt)
             if r0 == nil then break end
             local maxErr = 0.0
             for i = 1, #r0 do
@@ -646,29 +677,28 @@ function Solver.Integrate(params)
             end
             if maxErr < 0.0001 then break end
 
-            -- Build numerical Jacobian J[:, col] = (r(x + eps) - r0) / eps
             local n = #r0
             local J = {}
             for i = 1, n do J[i] = {} end
             local col = 0
-            local epsG = 0.02
+            local epsB = 0.02
             local epsR = 0.01
 
             if solvePitch then
                 col = col + 1
-                local rp = evalResidual(solvedEndGn + epsG, solvedEndGl, effectiveRollParam, dt)
+                local rp = evalResidual(gnBell + epsB, glBell, effectiveRollParam, dt)
                 if rp == nil then break end
-                for i = 1, n do J[i][col] = (rp[i] - r0[i]) / epsG end
+                for i = 1, n do J[i][col] = (rp[i] - r0[i]) / epsB end
             end
             if solveYaw then
                 col = col + 1
-                local ry = evalResidual(solvedEndGn, solvedEndGl + epsG, effectiveRollParam, dt)
+                local ry = evalResidual(gnBell, glBell + epsB, effectiveRollParam, dt)
                 if ry == nil then break end
-                for i = 1, n do J[i][col] = (ry[i] - r0[i]) / epsG end
+                for i = 1, n do J[i][col] = (ry[i] - r0[i]) / epsB end
             end
             if solveRoll then
                 col = col + 1
-                local rr = evalResidual(solvedEndGn, solvedEndGl, effectiveRollParam + epsR, dt)
+                local rr = evalResidual(gnBell, glBell, effectiveRollParam + epsR, dt)
                 if rr == nil then break end
                 for i = 1, n do J[i][col] = (rr[i] - r0[i]) / epsR end
             end
@@ -681,11 +711,11 @@ function Solver.Integrate(params)
             local idx = 0
             if solvePitch then
                 idx = idx + 1
-                solvedEndGn = Easing.clamp(solvedEndGn + Easing.clamp(delta[idx], -1.5, 1.5), Solver.MIN_VERT_G, Solver.MAX_VERT_G)
+                gnBell = Easing.clamp(gnBell + Easing.clamp(delta[idx], -1.2, 1.2), gnBellLo, gnBellHi)
             end
             if solveYaw then
                 idx = idx + 1
-                solvedEndGl = Easing.clamp(solvedEndGl + Easing.clamp(delta[idx], -1.0, 1.0), Solver.MIN_LAT_G, Solver.MAX_LAT_G)
+                glBell = Easing.clamp(glBell + Easing.clamp(delta[idx], -0.8, 0.8), glBellLo, glBellHi)
             end
             if solveRoll then
                 idx = idx + 1
@@ -694,13 +724,12 @@ function Solver.Integrate(params)
             end
         end
     else
-        -- Single-axis fine-dt polish
         if solvePitch then runPitchSolve(dt, 4, false) end
         if solveYaw then runYawSolve(dt, 4, false) end
         if solveRoll then runWorldRollSolve(dt, 4, true) end
     end
 
-    local endState, samples = runPass(params, effectiveRollMode, effectiveRollParam, dt, true, solvedEndGn, solvedEndGl)
+    local endState, samples = runPass(params, effectiveRollMode, effectiveRollParam, dt, true, solvedEndGn, solvedEndGl, gnBell, glBell)
 
     return {
         samples = samples,

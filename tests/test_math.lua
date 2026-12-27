@@ -739,6 +739,49 @@ do
     assertNear(math.deg(e.worldPitch), 0.0, 0.1, "coupled solver levels out dead-on 0.0 deg pitch")
     assertNear(math.deg(Easing.wrapAngle(e.worldYaw)), 0.0, 0.1, "coupled solver aligns dead-on 0.0 deg yaw")
     assertNear(math.deg(Easing.wrapAngle(e.worldRoll)), 0.0, 0.1, "coupled solver rolls dead-on 0.0 deg upright")
+    assertNear(e.gN, 1.0, 0.02, "target pitch exits cleanly at 1.0g equilibrium (no sine-wave overshoot!)")
+end
+
+-- 28. Exact Outamax Raid sequence: 4g -> -1g -> 0 deg pitch -> 0 deg pitch -> 0 deg pitch
+-- Verifies ZERO sine-wave oscillation and dead-flat 1.0g continuation on every following piece!
+do
+    local p1 = Solver.Integrate({
+        startPos = Vec3.new(0, 10, 0), startF = Vec3.new(0, 0, 1), startR = Vec3.new(1, 0, 0),
+        startSpeed = 27.8, startGn = 1.0, endGn = 4.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    }).endState
+    local p2 = Solver.Integrate({
+        startPos = p1.spinePos, startF = p1.F, startR = p1.R,
+        startSpeed = p1.speed, startGn = p1.gN, endGn = -1.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    }).endState
+    -- Piece 3: target 0 deg pitch from -1.0g!
+    local p3 = Solver.Integrate({
+        startPos = p2.spinePos, startF = p2.F, startR = p2.R,
+        startSpeed = p2.speed, startGn = p2.gN, startGl = 0.0,
+        duration = 1.0, pitchMode = Solver.AXIS_ANGLE, targetPitch = 0.0,
+        rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    }).endState
+    assertNear(math.deg(p3.worldPitch), 0.0, 0.1, "piece 3 levels out to 0.0 deg from -1.0g")
+    assertNear(p3.gN, 1.0, 0.02, "piece 3 exits at exact 1.0g equilibrium")
+
+    -- Piece 4 & 5: consecutive 0 deg pitch pieces must stay dead straight & level (ZERO sine wave!)
+    local p4 = Solver.Integrate({
+        startPos = p3.spinePos, startF = p3.F, startR = p3.R,
+        startSpeed = p3.speed, startGn = p3.gN, startGl = 0.0,
+        duration = 1.0, pitchMode = Solver.AXIS_ANGLE, targetPitch = 0.0,
+        rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    }).endState
+    local p5 = Solver.Integrate({
+        startPos = p4.spinePos, startF = p4.F, startR = p4.R,
+        startSpeed = p4.speed, startGn = p4.gN, startGl = 0.0,
+        duration = 1.0, pitchMode = Solver.AXIS_ANGLE, targetPitch = 0.0,
+        rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0, heartline = 1.1,
+    }).endState
+    assertNear(math.deg(p4.worldPitch), 0.0, 0.05, "piece 4 stays dead flat 0.0 deg (no sine wave)")
+    assertNear(p4.gN, 1.0, 0.01, "piece 4 stays at 1.0g")
+    assertNear(math.deg(p5.worldPitch), 0.0, 0.05, "piece 5 stays dead flat 0.0 deg (no runaway loop)")
+    assertNear(p5.gN, 1.0, 0.01, "piece 5 stays at 1.0g")
 end
 
 print(string.format("Tests complete: %d passed, %d failed", passed, failed))
