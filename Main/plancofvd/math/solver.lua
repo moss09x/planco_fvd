@@ -412,6 +412,19 @@ function Solver.Integrate(params)
                     end
                 end
 
+                -- 2 quick fine-dt polishing steps so final high-res integration matches targetWR to <0.02 deg!
+                for _ = 1, 2 do
+                    local endSt = runPass(params, Solver.ROLL_QUARTIC_DELTA, bestX, dt, false)
+                    local endAbsFy = math.abs(endSt.F.y)
+                    if endAbsFy > 0.96 then break end
+                    local endWR = Vec3.worldRoll(endSt.F, endSt.R, endSt.U)
+                    if endWR == nil then break end
+                    local err = Easing.wrapAngle(targetWR - endWR)
+                    if math.abs(err) < 0.0002 then break end
+                    local poleWeight = 1.0 - Easing.cubicStep((endAbsFy - 0.88) / 0.08)
+                    bestX = Easing.clamp(bestX + err * poleWeight, x0 - maxCorrection, x0 + maxCorrection)
+                end
+
                 effectiveRollParam = bestX
             end
         end

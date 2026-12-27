@@ -695,8 +695,8 @@ do
     assertNear(math.abs(wr0), 180.0, 0.1, "over-vertical inverted end reports 180 deg true world roll")
     assertNear(math.abs(act0), 180.0, 0.5, "over-vertical inverted actual worldRoll is 180 deg")
     assertNear(wr180, 0.0, 0.1, "over-vertical Immelmann upright end reports 0 deg true world roll")
-    assertNear(act180, 0.0, 1.0, "over-vertical Immelmann actual worldRoll converges to 0 deg (not 53 deg!)")
-    assertNear(act90, -90.0, 1.0, "over-vertical +90 handle converges to -90 deg actual worldRoll")
+    assertNear(act180, 0.0, 0.08, "over-vertical Immelmann actual worldRoll converges dead-on 0.0 deg")
+    assertNear(act90, -90.0, 0.1, "over-vertical +90 handle converges dead-on -90.0 deg actual worldRoll")
     assertTrue(dP1 > 0.0 and dP1 < 5.0, "over-vertical roll=+1 deg has zero snap (got " .. string.format("%.2f", dP1) .. ")")
     assertTrue(dM1 < 0.0 and dM1 > -5.0, "over-vertical roll=-1 deg has zero snap (got " .. string.format("%.2f", dM1) .. ")")
     assertTrue(dP90 > dP1 + 30.0 and dP180 > dP90 + 30.0,
