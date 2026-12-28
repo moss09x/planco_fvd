@@ -382,8 +382,9 @@ function Solver.Integrate(params)
                 local absErr0 = math.abs(rawErr0)
                 local nearPole = Easing.cubicStep((baseMaxFy - 0.78) / 0.12)
                 local bigDivergence = Easing.cubicStep((absErr0 - math.rad(25.0)) / math.rad(25.0))
+                local deepPole = Easing.cubicStep((baseMaxFy - 0.86) / 0.06)
                 local antiCut = 1.0 - Easing.cubicStep((absErr0 - math.rad(115.0)) / math.rad(50.0))
-                local clearW = (1.0 - nearPole * bigDivergence) * antiCut
+                local clearW = (1.0 - nearPole * bigDivergence) * (1.0 - deepPole) * antiCut
                 if clearW > 1e-4 then
                     local targetWR = baseWR + rawErr0 * clearW
                     local maxCorrection = math.rad(140.0) * clearW

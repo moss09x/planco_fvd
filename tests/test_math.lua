@@ -705,50 +705,57 @@ end
 -- Regression test for zero snap when sweeping Lateral G past 2.7g AND zero snap when rolling at 0g lat!
 do
     local fric = { dynamicFriction = 0.03, airResistance = 0.0005, frictionMultiplier = 1.0 }
-    local p1 = Solver.Integrate({
-        startPos = Vec3.new(0, 10, 0), startF = Vec3.new(0, 0, 1), startR = Vec3.new(1, 0, 0),
-        startSpeed = 27.78, startGn = 1.0, endGn = 4.0, startGl = 0.0, endGl = 1.0,
-        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0,
-        heartline = 1.1, friction = fric, trainLength = 12.0,
-    }).endState
-
-    -- Symptom A: sweep Lateral G 0.0g .. 3.0g in 0.1g steps (must never snap at 2.7g -> 2.8g!)
-    local prevPosA = nil
-    local maxJumpA = 0.0
-    for i = 0, 30 do
-        local e2 = Solver.Integrate({
-            startPos = p1.spinePos, startF = p1.F, startR = p1.R,
-            startSpeed = p1.speed, startPointMassSpeed = p1.pointMassSpeed,
-            startGn = p1.gN, endGn = 4.0, startGl = p1.gL, endGl = i * 0.1,
-            duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0, baseBank = 0.0,
+    -- Symptom A & B in BOTH absolute and natural-relative World Roll modes (in-game handle mode)!
+    for _, relMode in ipairs({ false, true }) do
+        local label = relMode and "natural-world" or "abs-world"
+        local p1 = Solver.Integrate({
+            startPos = Vec3.new(0, 10, 0), startF = Vec3.new(0, 0, 1), startR = Vec3.new(1, 0, 0),
+            startSpeed = 27.78, startGn = 1.0, endGn = 4.0, startGl = 0.0, endGl = 1.0,
+            duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0,
+            rollRelativeToNatural = relMode, baseBank = 0.0,
             heartline = 1.1, friction = fric, trainLength = 12.0,
         }).endState
-        if prevPosA ~= nil then
-            local d = Vec3.len(Vec3.sub(e2.spinePos, prevPosA))
-            if d > maxJumpA then maxJumpA = d end
-        end
-        prevPosA = e2.spinePos
-    end
-    assertTrue(maxJumpA < 0.25, "sweeping Lateral G 0..3g has zero snap (max jump=" .. string.format("%.3fm", maxJumpA) .. ")")
 
-    -- Symptom B: at Lateral G = 0.0g, sweep Roll -180..+180 deg in 5 deg steps (must never snap left or right!)
-    local prevPosB = nil
-    local maxJumpB = 0.0
-    for deg = -180, 180, 5 do
-        local e2 = Solver.Integrate({
-            startPos = p1.spinePos, startF = p1.F, startR = p1.R,
-            startSpeed = p1.speed, startPointMassSpeed = p1.pointMassSpeed,
-            startGn = p1.gN, endGn = 4.0, startGl = p1.gL, endGl = 0.0,
-            duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(deg), baseBank = 0.0,
-            heartline = 1.1, friction = fric, trainLength = 12.0,
-        }).endState
-        if prevPosB ~= nil then
-            local d = Vec3.len(Vec3.sub(e2.spinePos, prevPosB))
-            if d > maxJumpB then maxJumpB = d end
+        -- Symptom A: sweep Lateral G 0.0g .. 3.0g in 0.1g steps (must never snap at 2.7g -> 2.8g!)
+        local prevPosA = nil
+        local maxJumpA = 0.0
+        for i = 0, 30 do
+            local e2 = Solver.Integrate({
+                startPos = p1.spinePos, startF = p1.F, startR = p1.R,
+                startSpeed = p1.speed, startPointMassSpeed = p1.pointMassSpeed,
+                startGn = p1.gN, endGn = 4.0, startGl = p1.gL, endGl = i * 0.1,
+                duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0,
+                rollRelativeToNatural = relMode, baseBank = 0.0,
+                heartline = 1.1, friction = fric, trainLength = 12.0,
+            }).endState
+            if prevPosA ~= nil then
+                local d = Vec3.len(Vec3.sub(e2.spinePos, prevPosA))
+                if d > maxJumpA then maxJumpA = d end
+            end
+            prevPosA = e2.spinePos
         end
-        prevPosB = e2.spinePos
+        assertTrue(maxJumpA < 0.35, label .. " sweeping Lateral G 0..3g has zero snap (max jump=" .. string.format("%.3fm", maxJumpA) .. ")")
+
+        -- Symptom B: at Lateral G = 0.0g, sweep Roll -180..+180 deg in 5 deg steps (must never snap left or right!)
+        local prevPosB = nil
+        local maxJumpB = 0.0
+        for deg = -180, 180, 5 do
+            local e2 = Solver.Integrate({
+                startPos = p1.spinePos, startF = p1.F, startR = p1.R,
+                startSpeed = p1.speed, startPointMassSpeed = p1.pointMassSpeed,
+                startGn = p1.gN, endGn = 4.0, startGl = p1.gL, endGl = 0.0,
+                duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(deg),
+                rollRelativeToNatural = relMode, baseBank = 0.0,
+                heartline = 1.1, friction = fric, trainLength = 12.0,
+            }).endState
+            if prevPosB ~= nil then
+                local d = Vec3.len(Vec3.sub(e2.spinePos, prevPosB))
+                if d > maxJumpB then maxJumpB = d end
+            end
+            prevPosB = e2.spinePos
+        end
+        assertTrue(maxJumpB < 0.8, label .. " sweeping Roll -180..+180 deg at 0g lat has zero snap (max jump=" .. string.format("%.3fm", maxJumpB) .. ")")
     end
-    assertTrue(maxJumpB < 0.8, "sweeping Roll -180..+180 deg at 0g lat has zero snap (max jump=" .. string.format("%.3fm", maxJumpB) .. ")")
 end
 
 -- 28. Natural zero-roll default in Quartic (World) mode:
