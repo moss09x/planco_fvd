@@ -318,25 +318,52 @@ function Solver.Integrate(params)
 
     if rollMode == Solver.ROLL_QUARTIC_WORLD then
         effectiveRollMode = Solver.ROLL_QUARTIC_DELTA
+        local coarseDt = math.max(dt * 2.0, 0.02)
+        local duration = math.max(params.duration or 1.0, 0.05)
 
-        -- Initial guess from starting world roll, aligned to the handle's branch (baseBank)
-        -- without wrapping rollValue - startWorldRoll so -180 rolls left and +180 rolls right.
-        -- On dead-vertical starts (|F.y| > 0.995, worldRoll == nil), fall back seamlessly to
-        -- local delta roll so vertical top-hat spirals still work cleanly.
-        local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
-        local rawStartWorldRoll = Vec3.worldRoll(startF, startR, startU)
-        if rawStartWorldRoll == nil then
-            effectiveRollParam = rollValue - (params.baseBank or 0.0)
-        else
-            local startWorldRoll = rawStartWorldRoll
-            if params.baseBank ~= nil then
-                local twoPi = 2.0 * math.pi
-                local turns = math.floor(((params.baseBank - startWorldRoll) / twoPi) + 0.5)
-                startWorldRoll = startWorldRoll + turns * twoPi
+        local x0
+        local targetRollVal
+        local skipToNatural = false
+
+        if params.rollRelativeToNatural then
+            -- Natural zero-extra-roll baseline (matches Cubic 0 deg/s when startRollRate == 0,
+            -- or smooth cubic fade to 0 deg/s with zero reversal when catching a Cubic roll!).
+            local naturalX = 0.5 * (params.startRollRate or 0.0) * duration
+            local natEnd = runPass(params, Solver.ROLL_QUARTIC_DELTA, naturalX, coarseDt, false)
+            local natWR = Vec3.worldRoll(natEnd.F, natEnd.R, natEnd.U)
+
+            if math.abs(rollValue) < math.rad(0.25) or natWR == nil then
+                -- Roll handle untouched (or dead-vertical): keep exact natural zero-roll!
+                effectiveRollParam = naturalX
+                displayTargetWR = natWR
+                skipToNatural = true
+            else
+                -- User dragged the Roll handle: snap to exact whole-degree World Roll relative
+                -- to naturalEndWR so you can dial exact 0.0, 40.0, 90.0, 180.0 deg smoothly!
+                targetRollVal = math.rad(math.floor(math.deg(natWR + rollValue) + 0.5))
+                x0 = naturalX + (targetRollVal - natWR)
             end
-            local x0 = rollValue - startWorldRoll
-            local coarseDt = math.max(dt * 2.0, 0.02)
+        else
+            -- Direct absolute World Roll mode: align startWorldRoll to baseBank branch so
+            -- -180 rolls left and +180 rolls right; fall back to delta on dead-vertical starts.
+            local startF, startR, startU = Vec3.orthonormalize(params.startF, params.startR)
+            local rawStartWorldRoll = Vec3.worldRoll(startF, startR, startU)
+            if rawStartWorldRoll == nil then
+                effectiveRollParam = rollValue - (params.baseBank or 0.0)
+                skipToNatural = true
+            else
+                local startWorldRoll = rawStartWorldRoll
+                if params.baseBank ~= nil then
+                    local twoPi = 2.0 * math.pi
+                    local turns = math.floor(((params.baseBank - startWorldRoll) / twoPi) + 0.5)
+                    startWorldRoll = startWorldRoll + turns * twoPi
+                end
+                x0 = rollValue - startWorldRoll
+                targetRollVal = rollValue
+            end
+        end
 
+        if not skipToNatural then
             -- Evaluate pure quaternion baseline at x0.
             -- Away from the vertical poles (baseMaxFy <= 0.78) OR when precession is modest
             -- (|rawErr0| <= 25 deg, e.g. steep upright banked climbs), clearW == 1.0 and the
@@ -349,7 +376,7 @@ function Solver.Integrate(params)
 
             local bestX = x0
             if baseWR ~= nil then
-                local rawErr0 = Easing.wrapAngle(rollValue - baseWR)
+                local rawErr0 = Easing.wrapAngle(targetRollVal - baseWR)
                 local absErr0 = math.abs(rawErr0)
                 local nearPole = Easing.cubicStep((baseMaxFy - 0.78) / 0.12)
                 local bigDivergence = Easing.cubicStep((absErr0 - math.rad(25.0)) / math.rad(25.0))

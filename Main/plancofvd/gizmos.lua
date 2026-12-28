@@ -54,10 +54,9 @@ function Gizmos.MapHandleData(tData, baseline, rollMode, startState)
 
     local rollValue = 0.0
     if rollMode == Solver.ROLL_QUARTIC_WORLD then
-        -- Round to whole degrees so inherited fractional bank offsets (e.g. 0.4 deg from a
-        -- previous piece) never prevent snapping cleanly to exact 0, +/-90, or +/-180 deg!
-        local snappedDeg = math.floor(math.deg(bankRad) + 0.5)
-        rollValue = math.rad(snappedDeg)
+        -- Offset from node baseline bank: 0 when untouched (natural zero-roll continuation,
+        -- matching Cubic 0 deg/s!), and dragging dials exact whole-degree World Roll angles!
+        rollValue = deltaBankRad
     elseif rollMode == Solver.ROLL_CUBIC_RATE then
         -- Continuous deg/s: holds startRollRate when untouched, changes 1:1 with roll handle drag
         rollValue = sRollRate + deltaBankRad
@@ -96,7 +95,7 @@ function Gizmos.UnmapToHandleData(target, baseline, rollMode, startState)
 
     local nBank = baseBank
     if rollMode == Solver.ROLL_QUARTIC_WORLD then
-        nBank = target.rollValue or 0.0
+        nBank = baseBank + (target.rollValue or 0.0)
     elseif rollMode == Solver.ROLL_CUBIC_RATE then
         nBank = baseBank + ((target.rollValue or sRollRate) - sRollRate)
     else

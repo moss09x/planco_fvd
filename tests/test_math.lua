@@ -334,14 +334,14 @@ do
     local Gizmos = require("plancofvd.gizmos")
     local baseline = { slope = math.rad(5.0), curve = math.rad(18.0), bank = math.rad(90.0) }
     local mapped = Gizmos.MapHandleData(
-        { nSlope = math.rad(5.0), nCurve = math.rad(18.0), nBank = 0.0, nLength = 10.0 },
+        { nSlope = math.rad(5.0), nCurve = math.rad(18.0), nBank = math.rad(90.0), nLength = 10.0 },
         baseline,
         Solver.ROLL_QUARTIC_WORLD,
         { gN = 3.0, gL = 0.0, rollRate = 0.0 }
     )
     assertNear(mapped.endGn, 3.0, 1e-6, "baseline preserves startGn")
     assertNear(mapped.endGl, 0.0, 1e-6, "baseline prevents inherited curve from creating 0.6g laterals")
-    assertNear(mapped.rollValue, 0.0, 1e-6, "world roll targets 0 deg")
+    assertNear(mapped.rollValue, 0.0, 1e-6, "untouched world roll handle gives 0 offset (natural zero-roll)")
 end
 
 -- 15. World Roll respects intended roll direction (-180 rolls left, +180 rolls right)
@@ -749,6 +749,58 @@ do
         prevPosB = e2.spinePos
     end
     assertTrue(maxJumpB < 0.8, "sweeping Roll -180..+180 deg at 0g lat has zero snap (max jump=" .. string.format("%.3fm", maxJumpB) .. ")")
+end
+
+-- 28. Natural zero-roll default in Quartic (World) mode:
+-- 100 kph launch -> 3.0g +40 deg bank -> Piece 3 untouched matches Cubic 0 deg/s exactly,
+-- while dragging the Roll handle dials exact 40.0 deg / 90.0 deg World Roll with zero snap!
+do
+    local fric = { dynamicFriction = 0.03, airResistance = 0.0005, frictionMultiplier = 1.0 }
+    local p2 = Solver.Integrate({
+        startPos = Vec3.new(0, 10, 0), startF = Vec3.new(0, 0, 1), startR = Vec3.new(1, 0, 0),
+        startSpeed = 27.78, startGn = 1.0, endGn = 3.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(40.0),
+        rollRelativeToNatural = true, baseBank = 0.0, heartline = 1.1, friction = fric, trainLength = 12.0,
+    }).endState
+    assertNear(math.deg(p2.worldRoll), 40.0, 0.05, "piece 2 hits exact 40.0 deg world roll")
+
+    local p3Cubic = Solver.Integrate({
+        startPos = p2.spinePos, startF = p2.F, startR = p2.R,
+        startSpeed = p2.speed, startPointMassSpeed = p2.pointMassSpeed,
+        startGn = p2.gN, endGn = 3.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_CUBIC_RATE, rollValue = 0.0,
+        heartline = 1.1, friction = fric, trainLength = 12.0,
+    }).endState
+    local p3WorldDefault = Solver.Integrate({
+        startPos = p2.spinePos, startF = p2.F, startR = p2.R,
+        startSpeed = p2.speed, startPointMassSpeed = p2.pointMassSpeed,
+        startGn = p2.gN, endGn = 3.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0,
+        rollRelativeToNatural = true, baseBank = math.rad(40.0), heartline = 1.1, friction = fric, trainLength = 12.0,
+    }).endState
+    assertNear(Vec3.len(Vec3.sub(p3WorldDefault.spinePos, p3Cubic.spinePos)), 0.0, 1e-4,
+        "piece 3 default World Roll matches Cubic 0 deg/s identically (zero counter-roll)")
+    assertNear(p3WorldDefault.solvedRollDelta, 0.0, 1e-6, "piece 3 default World Roll adds 0 deg roll")
+
+    -- Dragging Roll handle left by -36 deg dials exact 40.0 deg World Roll!
+    local p3World40 = Solver.Integrate({
+        startPos = p2.spinePos, startF = p2.F, startR = p2.R,
+        startSpeed = p2.speed, startPointMassSpeed = p2.pointMassSpeed,
+        startGn = p2.gN, endGn = 3.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(-36.0),
+        rollRelativeToNatural = true, baseBank = math.rad(40.0), heartline = 1.1, friction = fric, trainLength = 12.0,
+    }).endState
+    assertNear(math.deg(p3World40.worldRoll), 40.0, 0.05, "dragging Roll handle dials exact 40.0 deg world roll")
+
+    -- Dragging Roll handle right by +14 deg dials exact 90.0 deg World Roll!
+    local p3World90 = Solver.Integrate({
+        startPos = p2.spinePos, startF = p2.F, startR = p2.R,
+        startSpeed = p2.speed, startPointMassSpeed = p2.pointMassSpeed,
+        startGn = p2.gN, endGn = 3.0, startGl = 0.0, endGl = 0.0,
+        duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = math.rad(14.0),
+        rollRelativeToNatural = true, baseBank = math.rad(40.0), heartline = 1.1, friction = fric, trainLength = 12.0,
+    }).endState
+    assertNear(math.deg(p3World90.worldRoll), 90.0, 0.05, "dragging Roll handle dials exact 90.0 deg world roll")
 end
 
 print(string.format("Tests complete: %d passed, %d failed", passed, failed))

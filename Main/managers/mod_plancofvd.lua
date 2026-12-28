@@ -1512,6 +1512,7 @@ function PlanCoFVDManager:ComputeEndPoint(startT, tData)
         duration = mapped.duration,
         rollMode = self.rollMode,
         rollValue = mapped.rollValue,
+        rollRelativeToNatural = (self.rollMode == Solver.ROLL_QUARTIC_WORLD),
         baseBank = self.nodeBaseline and self.nodeBaseline.bank or startBank,
         startRollRate = startRollRate,
         heartline = self.heartline,
