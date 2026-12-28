@@ -332,14 +332,16 @@ function Solver.Integrate(params)
             local natEnd = runPass(params, Solver.ROLL_QUARTIC_DELTA, naturalX, coarseDt, false)
             local natWR = Vec3.worldRoll(natEnd.F, natEnd.R, natEnd.U)
 
-            if math.abs(rollValue) < math.rad(0.25) or natWR == nil then
-                -- Roll handle untouched (or dead-vertical): keep exact natural zero-roll!
+            if natWR == nil then
+                -- Dead-vertical endpoint (worldRoll undefined): keep natural zero-roll!
                 effectiveRollParam = naturalX
-                displayTargetWR = natWR
+                displayTargetWR = nil
                 skipToNatural = true
             else
-                -- User dragged the Roll handle: snap to exact whole-degree World Roll relative
-                -- to naturalEndWR so you can dial exact 0.0, 40.0, 90.0, 180.0 deg smoothly!
+                -- Snap target World Roll to the nearest whole degree (even when untouched!) so
+                -- every new piece starts on a clean whole number (e.g. 76.0 deg) while staying
+                -- virtually identical (<0.5 deg) to pure zero-roll Cubic 0 deg/s, making it effortless
+                -- to dial exact 0.0, 40.0, 90.0, or 180.0 deg!
                 targetRollVal = math.rad(math.floor(math.deg(natWR + rollValue) + 0.5))
                 x0 = naturalX + (targetRollVal - natWR)
             end

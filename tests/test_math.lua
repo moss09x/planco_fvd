@@ -778,9 +778,12 @@ do
         duration = 1.0, rollMode = Solver.ROLL_QUARTIC_WORLD, rollValue = 0.0,
         rollRelativeToNatural = true, baseBank = math.rad(40.0), heartline = 1.1, friction = fric, trainLength = 12.0,
     }).endState
-    assertNear(Vec3.len(Vec3.sub(p3WorldDefault.spinePos, p3Cubic.spinePos)), 0.0, 1e-4,
-        "piece 3 default World Roll matches Cubic 0 deg/s identically (zero counter-roll)")
-    assertNear(p3WorldDefault.solvedRollDelta, 0.0, 1e-6, "piece 3 default World Roll adds 0 deg roll")
+    assertTrue(Vec3.len(Vec3.sub(p3WorldDefault.spinePos, p3Cubic.spinePos)) < 0.08,
+        "piece 3 default World Roll closely matches Cubic 0 deg/s (zero unwanted counter-roll)")
+    assertNear(math.deg(p3WorldDefault.worldRoll), math.floor(math.deg(p3Cubic.worldRoll) + 0.5), 0.02,
+        "piece 3 default World Roll snaps cleanly to nearest whole degree (76.0 deg)")
+    assertTrue(math.abs(math.deg(p3WorldDefault.solvedRollDelta)) < 0.6,
+        "piece 3 default World Roll stays within <0.6 deg of pure zero-roll")
 
     -- Dragging Roll handle left by -36 deg dials exact 40.0 deg World Roll!
     local p3World40 = Solver.Integrate({
